@@ -6,12 +6,14 @@ import {
   Download,
   Eye,
   EyeOff,
+  Printer,
   Scissors,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { formatMonthDayTime } from '../../lib/format';
 import { useHotkeys, type HotkeyContext } from '../../lib/hotkeys';
+import { applyPrintTheme, messagesForPrint, restoreTheme, type SavedTheme } from '../../lib/printing';
 import { cn } from '../../lib/utils';
 
 import { useBoundaries } from '../../hooks/useBoundaries';
@@ -51,6 +53,12 @@ const OVERSCAN_ROWS = 150;
 // Above this message count, "load all" pulls everything into memory (a costly operation on very large
 // sessions), so gate it behind an explicit confirmation prompt rather than running it silently.
 const LOAD_ALL_CONFIRM_THRESHOLD = 10000;
+
+/** Two frames: the first lets React commit the flat render, the second lets the browser lay it out.
+ *  window.print() captures synchronously, so it must not run until both have happened. */
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => { requestAnimationFrame(() => resolve()); });
+}
 
 
 /** Absolute-position list of the messages visible (the main conversation) in focusMode */
@@ -127,15 +135,43 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
   const [loadAllProgress, setLoadAllProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [focusMode, setFocusMode] = useState(false); // noise reduction: show only the main conversation, collapsing tool/thinking/system
 
-  const [showLoadAllConfirm, setShowLoadAllConfirm] = useState(false);
-  async function handleLoadAll() {
-    if (total > LOAD_ALL_CONFIRM_THRESHOLD) { setShowLoadAllConfirm(true); return; }
-    await doLoadAll();
-  }
-  async function doLoadAll() {
-    setShowLoadAllConfirm(false);
+  // Which bulk action is waiting on the confirmation dialog (null = the dialog is closed). Both
+  // Load all and Print have to pull the whole conversation into memory, so they share one gate.
+  const [pendingBulk, setPendingBulk] = useState<'load' | 'print' | null>(null);
+  const [printMode, setPrintMode] = useState(false);
+  const printThemeRef = useRef<SavedTheme | null>(null);
+
+  async function ensureAllLoaded() {
     await loadAll((loaded, tot) => setLoadAllProgress({ loaded, total: tot }));
     setLoadAllProgress(null);
+  }
+
+  async function handleLoadAll() {
+    if (total > LOAD_ALL_CONFIRM_THRESHOLD) { setPendingBulk('load'); return; }
+    await ensureAllLoaded();
+  }
+
+  async function handlePrint() {
+    // Only gate on size when there is actually something left to load — a fully loaded 20k-message
+    // session needs no confirmation, it is already in memory.
+    if ((hasOlder || hasMore) && total > LOAD_ALL_CONFIRM_THRESHOLD) { setPendingBulk('print'); return; }
+    await runPrint();
+  }
+
+  async function runPrint() {
+    if (hasOlder || hasMore) await ensureAllLoaded();
+    printThemeRef.current = applyPrintTheme(document.documentElement);
+    setPrintMode(true);
+    await nextFrame();
+    await nextFrame();
+    globalThis.print();
+  }
+
+  async function confirmPendingBulk() {
+    const action = pendingBulk;
+    setPendingBulk(null);
+    if (action === 'print') await runPrint();
+    else if (action === 'load') await ensureAllLoaded();
   }
   const parentRef = useRef<HTMLDivElement | null>(null);
   // Cross-message toolUseId→tool name map: maintained in the data layer (the virtual list only renders in-window items, so filling during render leaves blind spots).
@@ -243,6 +279,35 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
     virtualizer.scrollToIndex(Math.max(0, messages.length - 1), { align: 'end', behavior: 'smooth' });
   }
 
+  // Restore on afterprint rather than after window.print() returns: it blocks in Chrome but returns
+  // immediately in Safari and Firefox, where an early restore would swap the virtualized view back in
+  // before the preview captures the page. afterprint also fires on cancel, so a cancelled print does
+  // not strand the light print theme on screen. The cleanup covers unmounting mid-print.
+  useEffect(() => {
+    function restore() {
+      setPrintMode(false);
+      if (printThemeRef.current) {
+        restoreTheme(document.documentElement, printThemeRef.current);
+        printThemeRef.current = null;
+      }
+    }
+    globalThis.addEventListener('afterprint', restore);
+    return () => {
+      globalThis.removeEventListener('afterprint', restore);
+      if (printThemeRef.current) {
+        restoreTheme(document.documentElement, printThemeRef.current);
+        printThemeRef.current = null;
+      }
+    };
+  }, []);
+
+  // Only computed while printing: on a large session this is a full-length array, and the virtualized
+  // path has no use for it.
+  const printMessages = useMemo(
+    () => (printMode ? messagesForPrint(messages, focusMode, isHiddenInFocus) : []),
+    [printMode, messages, focusMode]
+  );
+
   // In focusMode, j/k jump only between visible (main-conversation) messages, not sticking on 0-height hidden rows
   const focusVisibleIdx = useMemo(() => (focusMode ? collectFocusVisible(messages) : null), [focusMode, messages]);
 
@@ -310,6 +375,18 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
           >
             {focusMode ? <Eye /> : <EyeOff />}
             Main
+          </button>
+          {/* Sits in the header rather than the metadata row below, which is data-chrome and therefore
+              hidden in zen mode — printing is still a reasonable thing to want while reading in zen. */}
+          <button
+            type="button"
+            className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-3"
+            title="Print the whole conversation (choose Save as PDF in the print dialog)"
+            aria-label="Print the whole conversation"
+            onClick={() => void handlePrint()}
+          >
+            <Printer />
+            Print
           </button>
         </div>
         {positionPct !== null && (
@@ -379,31 +456,44 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
             </Button>
           </div>
         )}
-        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-          {virtualItems.map((vi) => {
-            const m = messages[vi.index];
-            if (!m) return null;
-            // Noise-reduction hidden row: skip content and drop the wrapper padding so the virtualizer measures a true 0 height
-            // (otherwise pb-2.5 leaves ~10px per hidden row, and a run of hidden rows accumulates into a large blank).
-            const hiddenInFocus = focusMode && isHiddenInFocus(m);
-            return (
-              <div
-                key={vi.key}
-                data-index={vi.index}
-                ref={virtualizer.measureElement}
-                className={cn('absolute left-0 top-0 w-full', !hiddenInFocus && 'pb-2.5')}
-                style={{ transform: `translateY(${vi.start}px)` }}
-              >
-                {/* Apply the flash on the content layer (not the outer layer that carries pb-2.5) → the highlight box hugs the message body, matches hover, and doesn't spill into the row gap */}
-                {!hiddenInFocus && (
-                  <div className={cn(vi.index === flashIndex && 'session-flash')}>
-                    <MessageItem message={m} onOpenSubagent={onOpenSubagent} focusMode={focusMode} toolNameMap={toolNameMapRef.current} />
-                  </div>
-                )}
+        {printMode ? (
+          // Flat render: normal document flow, no absolute positioning and no transform, so the
+          // printed page can paginate. Focus-hidden rows are dropped outright here rather than kept
+          // as zero-height placeholders — those exist only for the virtualizer's measurements.
+          <div className="w-full">
+            {printMessages.map((m) => (
+              <div key={m.uuid} data-print-message className="pb-2.5">
+                <MessageItem message={m} onOpenSubagent={onOpenSubagent} focusMode={focusMode} toolNameMap={toolNameMapRef.current} />
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualItems.map((vi) => {
+              const m = messages[vi.index];
+              if (!m) return null;
+              // Noise-reduction hidden row: skip content and drop the wrapper padding so the virtualizer measures a true 0 height
+              // (otherwise pb-2.5 leaves ~10px per hidden row, and a run of hidden rows accumulates into a large blank).
+              const hiddenInFocus = focusMode && isHiddenInFocus(m);
+              return (
+                <div
+                  key={vi.key}
+                  data-index={vi.index}
+                  ref={virtualizer.measureElement}
+                  className={cn('absolute left-0 top-0 w-full', !hiddenInFocus && 'pb-2.5')}
+                  style={{ transform: `translateY(${vi.start}px)` }}
+                >
+                  {/* Apply the flash on the content layer (not the outer layer that carries pb-2.5) → the highlight box hugs the message body, matches hover, and doesn't spill into the row gap */}
+                  {!hiddenInFocus && (
+                    <div className={cn(vi.index === flashIndex && 'session-flash')}>
+                      <MessageItem message={m} onOpenSubagent={onOpenSubagent} focusMode={focusMode} toolNameMap={toolNameMapRef.current} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
         {state === 'ready' && hasMore && (
           <div className="py-3 text-center text-xs text-muted-foreground">
             {isLoadingMore ? (
@@ -416,12 +506,16 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
       </div>
 
       {/* Load-all confirmation dialog */}
-      <Dialog open={showLoadAllConfirm} onOpenChange={setShowLoadAllConfirm}>
-        <DialogContent title="Load entire conversation">
-          <p className="text-sm">This conversation has ~{total.toLocaleString()} messages; loading all will use more memory. Continue?</p>
+      <Dialog open={pendingBulk !== null} onOpenChange={(open) => { if (!open) setPendingBulk(null); }}>
+        <DialogContent title={pendingBulk === 'print' ? 'Print entire conversation' : 'Load entire conversation'}>
+          <p className="text-sm">
+            This conversation has ~{total.toLocaleString()} messages; {pendingBulk === 'print'
+              ? 'printing loads all of them and renders every message at once, which will use more memory and may take a while.'
+              : 'loading all will use more memory.'} Continue?
+          </p>
           <div className="mt-3 flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setShowLoadAllConfirm(false)}>Cancel</Button>
-            <Button size="sm" onClick={() => void doLoadAll()}>Load all</Button>
+            <Button variant="outline" size="sm" onClick={() => setPendingBulk(null)}>Cancel</Button>
+            <Button size="sm" onClick={() => void confirmPendingBulk()}>{pendingBulk === 'print' ? 'Print' : 'Load all'}</Button>
           </div>
         </DialogContent>
       </Dialog>
