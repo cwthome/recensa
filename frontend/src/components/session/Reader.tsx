@@ -284,7 +284,7 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
   const loadAllLabel = loadAllLabelOf(loadAllProgress);
 
   return (
-    <div className="relative flex h-full flex-col">
+    <div data-print-flow className="relative flex h-full flex-col">
       <div data-chrome className="contents"><ReaderBreadcrumb detail={detail} trail={trail} mode={mode} isLive={isLive} isReady={state === 'ready'} onNavigate={onNavigate} /></div>
       <header className="border-b border-border px-4 py-1.5">
         <div className="flex items-start gap-2">
@@ -365,7 +365,7 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
           </div>
         )}
       </header>
-      <div ref={parentRef} className="fade-in min-h-0 flex-1 overflow-y-auto px-4 py-3">
+      <div ref={parentRef} data-print-flow className="fade-in min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {state === 'loading' && <MessageSkeleton rows={6} />}
         {state === 'error' && <p className="text-sm text-destructive">Failed to load: {error}</p>}
         {state === 'ready' && messages.length === 0 && (
@@ -428,7 +428,10 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
 
       {/* Floating navigation: go-top / go-bottom (compact pill; semi-transparent when idle so it doesn't block content, prominent only on hover) */}
       {state === 'ready' && messages.length > 0 && (
-        <div className="absolute bottom-4 right-4 flex flex-col overflow-hidden rounded-full border border-border bg-background/70 opacity-50 shadow-lg backdrop-blur-md transition-opacity duration-200 hover:opacity-100 focus-within:opacity-100">
+        <div
+          data-print-hide
+          className="absolute bottom-4 right-4 flex flex-col overflow-hidden rounded-full border border-border bg-background/70 opacity-50 shadow-lg backdrop-blur-md transition-opacity duration-200 hover:opacity-100 focus-within:opacity-100"
+        >
           <button
             type="button"
             className="flex size-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-primary [&_svg]:size-[15px]"

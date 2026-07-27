@@ -299,7 +299,7 @@ export function App() {
   const renderReaderColumn = () => {
     const segSuffix = mode.type === 'segment' ? `:${mode.k}` : '';
     return (
-      <main id="reader-main" tabIndex={-1} inert={(!isDesktop && mobileDrawer !== 'none') || undefined} className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden">
+      <main id="reader-main" data-print-flow tabIndex={-1} inert={(!isDesktop && mobileDrawer !== 'none') || undefined} className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden">
         {!current && (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-muted-foreground">
             <RecensaIcon className="size-16" />
@@ -334,6 +334,7 @@ export function App() {
         {current && (
           <button
             type="button"
+            data-print-hide
             onClick={toggleZen}
             aria-label={isZen ? 'Exit focus mode' : 'Enter focus mode'}
             aria-pressed={isZen}
@@ -413,12 +414,12 @@ export function App() {
       Skip to info panel
     </a>
     <HotkeyHelp />
-    <div data-zen={isZen || undefined} className="relative flex h-screen flex-col overflow-hidden">
+    <div data-zen={isZen || undefined} data-print-root className="relative flex h-screen flex-col overflow-hidden">
       {/* Top index progress bar: shown while the backend is (re)indexing so background work stays visible throughout (disappears once indexing completes, takes no space) */}
       <IndexBanner status={indexStatus} />
       {renderMobileHeader()}
 
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div data-print-flow className="relative flex min-h-0 flex-1 overflow-hidden">
         {mobileDrawer !== 'none' && (
           <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" aria-hidden onClick={() => setMobileDrawer('none')} />
         )}

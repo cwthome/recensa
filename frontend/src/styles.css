@@ -619,6 +619,66 @@ header {
   display: none !important;
 }
 
+/* Print: the on-screen stream is virtualized, so printing is driven by the reader's Print button
+ * (which flattens the list first) rather than by Ctrl+P. These rules turn the app's fixed-height
+ * flex shell into a linear document. Color is NOT handled here — see applyPrintTheme in
+ * lib/printing.ts: the dark: variant is bound to an attribute selector, which no amount of
+ * redefining custom properties inside @media print can undo. */
+@media print {
+  /* data-chrome is the zen-mode marker (side panels, top bar, breadcrumb, tag row) and is equally
+   * unwanted on paper; data-print-hide covers floating controls that must survive zen mode but not
+   * printing, and which would otherwise repeat on every page because they are position: fixed. */
+  [data-chrome],
+  [data-print-hide] {
+    display: none !important;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  /* Release the entire height chain. Missing any one level clips the output to a single page. */
+  [data-print-root],
+  [data-print-flow] {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    flex: none !important;
+    overflow: visible !important;
+  }
+
+  /* Any nested scroller (markdown table wrapper, diff container, JSON view) would truncate its own
+   * content to its on-screen box; on paper there is no scrolling to reveal the rest. */
+  [data-print-root] * {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  [data-print-message] {
+    break-inside: avoid;
+  }
+
+  /* Long lines run past the paper width and are clipped; on screen they are reachable by scrolling. */
+  pre,
+  code {
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+  }
+
+  /* The add/remove tint is a background color, which browsers drop when printing. The +/− sign
+   * glyphs keep a diff readable without it, but the tint makes it far easier to scan. */
+  [data-print-diff-row] {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  @page {
+    margin: 12mm;
+  }
+}
+
 /* Horizontal scroll for Markdown tables on narrow screens (as ChatGPT's web UI does): renderMarkdown wraps <table> in this container */
 .md-table-wrap {
   max-width: 100%;

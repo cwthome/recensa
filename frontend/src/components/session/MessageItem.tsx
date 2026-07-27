@@ -143,6 +143,7 @@ function DiffView({ oldText, newText }: Readonly<{ oldText: string; newText: str
         return (
         <div
           key={i}
+          data-print-diff-row
           className={cn(
             'flex whitespace-pre-wrap break-all px-2',
             r.type === 'add' && 'bg-green-500/15 dark:bg-green-500/20',
