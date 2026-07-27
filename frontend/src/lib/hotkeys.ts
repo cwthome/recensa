@@ -6,6 +6,7 @@ export const KEYBINDINGS = [
   { key: 'k', desc: 'Previous message' },
   { key: 'g', desc: 'Scroll to top' },
   { key: 'Shift+G', desc: 'Jump to latest' },
+  { key: 'p', desc: 'Print conversation' },
   { key: '/', desc: 'Focus search' },
   { key: '?', desc: 'Show shortcuts' },
 ] as const;
@@ -21,6 +22,8 @@ export interface HotkeyContext {
   goTop: () => void;
   /** Jump to the bottom */
   goBottom: () => void;
+  /** Print the whole conversation (loads everything first, then opens the browser print dialog) */
+  print: () => void;
 }
 
 function isEditable(el: HTMLElement): boolean {
@@ -50,8 +53,9 @@ function handleMovementKeys(e: KeyboardEvent, ctx: HotkeyContext, el: HTMLElemen
   }
 }
 
-/** / = focus search, ? = toggle the shortcuts help (broadcast to the relevant components via global custom events) */
-function handleActionKeys(e: KeyboardEvent, el: HTMLElement): void {
+/** / = focus search, ? = toggle the shortcuts help (broadcast to the relevant components via global
+ *  custom events), p = print (owned by the reader, so it goes through the context instead) */
+function handleActionKeys(e: KeyboardEvent, ctx: HotkeyContext, el: HTMLElement): void {
   if (e.key === '/' && !isEditable(el)) {
     e.preventDefault();
     globalThis.dispatchEvent(new CustomEvent('recensa:focus-search'));
@@ -59,6 +63,10 @@ function handleActionKeys(e: KeyboardEvent, el: HTMLElement): void {
   if (e.key === '?' && !isEditable(el)) {
     e.preventDefault();
     globalThis.dispatchEvent(new CustomEvent('recensa:toggle-help'));
+  }
+  if (e.key === 'p' && !isEditable(el)) {
+    e.preventDefault();
+    ctx.print();
   }
 }
 
@@ -75,7 +83,7 @@ export function useHotkeys(ctxRef: { current: HotkeyContext | null }) {
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       handleMovementKeys(e, ctx, el);
-      handleActionKeys(e, el);
+      handleActionKeys(e, ctx, el);
     }
     globalThis.addEventListener('keydown', onKeyDown);
     return () => globalThis.removeEventListener('keydown', onKeyDown);

@@ -320,6 +320,7 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
     nextIndex: (from, dir) => pickNextIndex(from, dir, focusVisibleIdx, messages.length),
     goTop: handleGoTop,
     goBottom: handleGoBottom,
+    print: () => { void handlePrint(); },
   };
   useHotkeys(hotkeyCtxRef);
 
