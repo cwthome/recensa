@@ -207,6 +207,9 @@ The smaller things you notice after a day of use:
   date window; filter the session list by project or to pinned-only.
 - **Copy the resume command** — one button in the info panel yields the exact
   `claude --resume` invocation for the session, ready to paste into a terminal.
+- **Print or save as PDF** — the reader's Print button (or `p`) pulls in the whole conversation
+  and hands it to the browser's print dialog, so "Save as PDF" gives you the entire transcript
+  rather than the screenful `Ctrl+P` would capture.
 - **Rich tool rendering** — TodoWrite checklists, AskUserQuestion choices, and Bash
   output render as structured blocks, not JSON dumps; Markdown and syntax
   highlighting throughout.

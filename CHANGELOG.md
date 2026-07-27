@@ -6,6 +6,14 @@ a public release cadence is set.
 
 ## [Unreleased]
 
+### Added
+
+- **Print / export the whole conversation.** A Print button in the reader toolbar (hotkey `p`)
+  loads the full conversation, renders every message at once, and opens the browser print dialog —
+  choose "Save as PDF" for a file. The output follows the current **Main** toggle. `Ctrl+P` is
+  unchanged and still prints only what is on screen: the reader stream is virtualized, and
+  `beforeprint` cannot wait for the load that printing everything requires.
+
 ## [0.1.2] — 2026-07-16
 
 Deploy-robustness release: a broad review across deployment environments (native
