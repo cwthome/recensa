@@ -14,6 +14,13 @@ a public release cadence is set.
   unchanged and still prints only what is on screen: the reader stream is virtualized, and
   `beforeprint` cannot wait for the load that printing everything requires.
 
+### Fixed
+
+- **Slash-command text is no longer dropped.** A command typed with arguments (e.g. `/goal <condition>`)
+  rendered as a bare `/goal` chip — the argument text was discarded — and vanished entirely in
+  **Main** mode. The arguments now render under the chip (with a copy button), and arg-bearing
+  commands stay visible in **Main** mode.
+
 ## [0.1.2] — 2026-07-16
 
 Deploy-robustness release: a broad review across deployment environments (native
