@@ -27,6 +27,13 @@ function extractCommandName(text) {
   const m = COMMAND_NAME_RE.exec(text);
   return m ? m[1].trim() : null;
 }
+// <command-args> carries the human-typed text after the command (e.g. `/goal <condition>`); lazy match ends at the first closing tag
+const COMMAND_ARGS_RE = /<command-args>([\s\S]*?)<\/command-args>/;
+function extractCommandArgs(text) {
+  const m = COMMAND_ARGS_RE.exec(text);
+  const args = m ? m[1].trim() : '';
+  return args || null;
+}
 
 /** Teammate message parsing: the jsonl has no dedicated field (userType is still "external"); the only
  *  reliable marker is the <teammate-message teammate_id=... summary=...> tag inside the content. */
@@ -290,7 +297,9 @@ function buildChatMessage(record, type) {
   // Compaction summary preamble (the condensed text loaded after resume/compact): its own origin, rendered by the frontend as an opening card
   if (type === 'user' && record.isCompactSummary) origin = 'compact';
   const teammate = origin === 'teammate' ? parseTeammate(extractText(content)) : null;
-  const command = origin === 'command' ? extractCommandName(extractText(content)) : null;
+  const commandText = origin === 'command' ? extractText(content) : '';
+  const command = origin === 'command' ? extractCommandName(commandText) : null;
+  const commandArgs = origin === 'command' ? extractCommandArgs(commandText) : null;
   // Additional high-value fields pulled from the record: skill attribution / truncation / error detail
   const attribution = type === 'assistant' && typeof msg.attributionSkill === 'string' ? msg.attributionSkill : null;
   const truncated = type === 'assistant' && msg.stop_reason === 'max_tokens';
@@ -301,6 +310,7 @@ function buildChatMessage(record, type) {
     origin,
     teammate,
     command,
+    commandArgs,
     isApiError: !!record.isApiErrorMessage,
     attributionSkill: attribution,
     truncated,

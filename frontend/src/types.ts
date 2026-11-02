@@ -168,6 +168,8 @@ export interface Message {
   teammate: TeammateInfo | null;
   /** Slash command name (when origin === 'command', e.g. /compact) */
   command?: string | null;
+  /** Human-typed text after the slash command (`<command-args>`, e.g. the condition of /goal) */
+  commandArgs?: string | null;
   isApiError?: boolean;
   /** The skill that produced this assistant message (attributionSkill) */
   attributionSkill?: string | null;

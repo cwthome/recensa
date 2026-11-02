@@ -91,13 +91,23 @@ export function QueuedRow({ textBlocks }: Readonly<{ textBlocks: TextBlock[] }>)
   );
 }
 
-/** Slash-command row (/compact, etc.) → a prominent single-line landmark, not buried inside a system injection */
+/** Slash-command row (/compact, /goal …) → a prominent landmark, not buried inside a system injection; human-typed args render below the chip */
 export function CommandRow({ message }: Readonly<{ message: Message }>) {
-  return (
+  const chip = (
     <div className="my-1 inline-flex items-center gap-1.5 rounded-md border border-secondary/40 bg-secondary/10 px-2 py-1 text-xs font-medium text-secondary-foreground [&_svg]:size-3.5">
       <SquareChevronRight className="text-secondary" />
       <span className="font-mono">{message.command ?? 'Command'}</span>
       {message.ts && <span className="text-micro font-normal text-muted-foreground">{formatDateTime(message.ts)}</span>}
+    </div>
+  );
+  if (!message.commandArgs) return chip;
+  return (
+    <div className="group relative">
+      <CopyButton text={`${message.command ?? ''} ${message.commandArgs}`.trim()} />
+      {chip}
+      <div className="whitespace-pre-wrap break-words rounded-md border border-secondary/25 bg-card px-3 py-2 text-sm">
+        {message.commandArgs}
+      </div>
     </div>
   );
 }

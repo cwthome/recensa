@@ -510,9 +510,11 @@ interface MessageItemProps {
   toolNameMap?: { current: Map<string, ToolRef> };
 }
 
-/** Whether this message is hidden in noise-reduction (main-conversation) mode: keep only human/assistant/teammate messages that carry actual text.
+/** Whether this message is hidden in noise-reduction (main-conversation) mode: keep only human/assistant/teammate messages that carry actual text,
+ *  plus slash commands carrying human-typed args (e.g. `/goal <condition>`), which are the human's prompt.
  *  Reader uses this to skip rendering + strip the wrapper padding (so the virtualizer measures a true 0 height) and to skip it during j/k navigation. */
 export function isHiddenInFocus(message: Message): boolean {
+  if (message.origin === 'command') return !message.commandArgs;
   if (message.origin !== 'human' && message.origin !== 'assistant' && message.origin !== 'teammate') return true;
   return !message.blocks.some((b) => b.kind === 'text' && b.text.trim() !== '');
 }
