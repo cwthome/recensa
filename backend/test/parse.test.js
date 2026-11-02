@@ -76,3 +76,16 @@ test('deep-nested record: extractText cap keeps toMessage/forIndex from throwing
   // After the cap: toMessage non-null (shown), forIndex counts it, countsAsMessage true -- all three agree.
   assertAligned(deep, 'deep-nested user');
 });
+
+test('slash command: name and human-typed args are both exposed (/goal <condition> must not lose its text)', () => {
+  const content = '<command-name>/goal</command-name>\n            <command-message>goal</command-message>\n            <command-args>ship SC111\nthen commit</command-args>';
+  const rec = { type: 'user', uuid: 'c1', message: { role: 'user', content } };
+  const m = toMessage(rec);
+  assert.equal(m.origin, 'command');
+  assert.equal(m.command, '/goal');
+  assert.equal(m.commandArgs, 'ship SC111\nthen commit');
+  assertAligned(rec, 'command/goal');
+  // No args (or empty args) -> null, so the frontend renders just the chip
+  const bare = toMessage({ type: 'user', uuid: 'c2', message: { role: 'user', content: '<command-name>/clear</command-name><command-args></command-args>' } });
+  assert.equal(bare.commandArgs, null);
+});
