@@ -873,6 +873,22 @@ header {
   padding-inline-start: 1.5em;
 }
 
+/* Tailwind preflight sets list-style: none on ol/ul — restore markers inside rendered markdown,
+ * otherwise "1. / 2." ordered lists and "-" bullets render as bare indented lines. */
+.markdown ol {
+  list-style: decimal;
+}
+.markdown ul {
+  list-style: disc;
+}
+.markdown ul ul {
+  list-style: circle;
+}
+/* GFM task items already carry a checkbox; a bullet on top of it is noise */
+.markdown li:has(> input[type='checkbox']) {
+  list-style: none;
+}
+
 /* highlight.js token colors — bound to the theme palette variables, no external theme CSS (they follow the active theme automatically) */
 /* Syntax highlighting: fixed mid-brightness colors (legible on both light and dark themes, not polluted by CSS variables) */
 .hljs {
