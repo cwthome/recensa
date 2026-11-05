@@ -20,6 +20,10 @@ a public release cadence is set.
   rendered as a bare `/goal` chip — the argument text was discarded — and vanished entirely in
   **Main** mode. The arguments now render under the chip (with a copy button), and arg-bearing
   commands stay visible in **Main** mode.
+- **Markdown list markers are back.** Tailwind's preflight reset `list-style: none` on `ol`/`ul`, so a
+  numbered message like `1. … 2. …` rendered as bare indented lines with no numbers (and `-` lists
+  had no bullets). Rendered markdown now shows decimal / disc / circle markers; GFM task items keep
+  only their checkbox.
 
 ## [0.1.2] — 2026-07-16
 
