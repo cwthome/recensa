@@ -100,6 +100,17 @@ Parsing/verification/reconstruction of transcript structure is delegated to the
 `parsing/parse.js` is Recensa's own record → message shaping (origin classification, injected-text
 detection, landmark typing).
 
+### Two transcript sources
+
+Claude Code (`PROJECTS_DIR`) and omp / oh-my-pi (`OMP_DIR`, optional, `~/.omp/agent/sessions`).
+`parsing/sources.js` picks the parser **by file location** (`parserForFile`): `parsing/parseOmp.js`
+maps omp records onto exactly the message / index shapes `parse.js` produces, so the indexer, read
+layer and frontend stay source-agnostic. Both parsers obey the same msg_count alignment contract
+(`test/parse.test.js`, `test/parseOmp.test.js`). omp subagent identity (id, task name, spawner,
+depth) comes from the on-disk layout (`indexer.js` omp targets → `sessions.spawner_session`), and
+`sessions.source` / `cost_usd` carry the source and omp's recorded spend. Reconstruction
+(`@recensa/claude-session`) is Claude-only; its routes refuse omp sessions.
+
 ### Frontend
 
 - Hash routing in `App.tsx` as a discriminated union: `#/session/<mainId>/<agentFile>/…`,

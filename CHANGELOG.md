@@ -13,6 +13,14 @@ a public release cadence is set.
   choose "Save as PDF" for a file. The output follows the current **Main** toggle. `Ctrl+P` is
   unchanged and still prints only what is on screen: the reader stream is virtualized, and
   `beforeprint` cannot wait for the load that printing everything requires.
+- **omp (oh-my-pi) sessions.** Sessions under `~/.omp/agent/sessions` (`RECENSA_OMP_DIR`; `OMP_HOME`
+  for the compose mount) are indexed beside Claude Code's into one list, with an `omp` badge and an
+  All / Claude / omp source filter. omp subagents (including nested ones) form the subagent tree,
+  each `task` call links to every agent it spawned, the cost KPI uses omp's recorded spend, the
+  resume button copies `omp --resume <id>`, and stats/skills understand omp's `write`/`edit`/`bash`
+  tools and `skill://` reads. Fork-chain reconstruction stays Claude-only. Existing indexes migrate
+  in place (new `source`, `spawner_session`, `cost_usd` columns); tool_use blocks now carry
+  `agentLinks: AgentLink[]` instead of a single `agentLink`.
 
 ### Fixed
 
@@ -21,6 +29,10 @@ a public release cadence is set.
   full-mode height of rows measured before Main was toggled. After Load all, scrolling showed blank
   stretches, overlaps and jumps until a scrollbar drag re-measured the window. Hidden rows now
   estimate 0px and use a separate measurement key.
+- **omp `/skill:<name>` prompts show as the user's turn.** omp records a skill invocation as a
+  `skill-prompt` custom message, which rendered as a collapsed "System injection" holding the
+  expanded skill body — a session started by `/skill:study_model <url>` showed no user prompt at all.
+  It now renders as a `/skill:<name>` command chip with the typed arguments, like a Claude slash command.
 - **Slash-command text is no longer dropped.** A command typed with arguments (e.g. `/goal <condition>`)
   rendered as a bare `/goal` chip — the argument text was discarded — and vanished entirely in
   **Main** mode. The arguments now render under the chip (with a copy button), and arg-bearing
