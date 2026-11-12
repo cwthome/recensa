@@ -184,12 +184,15 @@ export function Reader({ detail, trail, mode = LIVE_MODE, jumpRequest, onOpenSub
   // Compaction nodes: used as chips in the reconstructed view; in live mode, used to compute "% of this compaction block loaded" (not needed in segment view)
   const { boundaries } = useBoundaries(mode.type === 'segment' ? null : detail.id, mode.type === 'reconstructed');
 
+  // Focus-hidden rows render 0px: estimate them as 0 and give them their own cache key, so rows never
+  // rendered since Load all (or measured at full height before Main was toggled) don't leave blank gaps.
+  const hiddenRow = (i: number) => focusMode && messages[i] !== undefined && isHiddenInFocus(messages[i]);
   const virtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => ESTIMATED_ROW_PX,
+    estimateSize: (i) => (hiddenRow(i) ? 0 : ESTIMATED_ROW_PX),
     overscan: OVERSCAN_ROWS,
-    getItemKey: (i) => messages[i]?.uuid ?? i,
+    getItemKey: (i) => (hiddenRow(i) ? `${messages[i].uuid}#hidden` : (messages[i]?.uuid ?? i)),
     // End-anchor: when prepending older messages, use the end as a stable anchor and auto-preserve position (replaces manual scrollTop delta compensation;
     //   the recommended chat pattern; core ≥ 3.16.1 fixed the prepend one-frame jump)
     anchorTo: 'end',
