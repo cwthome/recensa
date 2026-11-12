@@ -16,6 +16,11 @@ a public release cadence is set.
 
 ### Fixed
 
+- **Load all in Main mode no longer leaves blank gaps and overlapping messages.** Rows hidden by
+  **Main** render 0px, but the virtualizer estimated every unrendered row at 180px and kept the
+  full-mode height of rows measured before Main was toggled. After Load all, scrolling showed blank
+  stretches, overlaps and jumps until a scrollbar drag re-measured the window. Hidden rows now
+  estimate 0px and use a separate measurement key.
 - **Slash-command text is no longer dropped.** A command typed with arguments (e.g. `/goal <condition>`)
   rendered as a bare `/goal` chip — the argument text was discarded — and vanished entirely in
   **Main** mode. The arguments now render under the chip (with a copy button), and arg-bearing
