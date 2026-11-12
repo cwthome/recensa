@@ -119,17 +119,17 @@ function classifyUserOrigin(record, msg) {
   return 'meta';
 }
 
-/** Agent/Task dispatch tool_use -> subagent linkage info */
-function agentLinkInfo(block) {
-  if (block.type !== 'tool_use') return null;
-  if (block.name !== 'Agent' && block.name !== 'Task') return null;
+/** Agent/Task dispatch tool_use -> subagent linkage info (0 or 1 link; the array shape is shared with omp's multi-task calls) */
+function agentLinksOf(block) {
+  if (block.type !== 'tool_use') return [];
+  if (block.name !== 'Agent' && block.name !== 'Task') return [];
   const input = block.input || {};
-  return {
+  return [{
     toolUseId: block.id || null,
     name: typeof input.name === 'string' ? input.name : null,
     description: typeof input.description === 'string' ? input.description : null,
     subagentType: typeof input.subagent_type === 'string' ? input.subagent_type : null,
-  };
+  }];
 }
 
 // System subtypes that toMessage renders and that must be counted in sync with forIndex (compact_boundary is counted separately as compactCount and is not in this set)
@@ -231,7 +231,7 @@ function parseContentBlocks(content) {
         break;
       }
       case 'tool_use':
-        blocks.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input, agentLink: agentLinkInfo(b) });
+        blocks.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input, agentLinks: agentLinksOf(b) });
         break;
       case 'tool_result':
         blocks.push({
@@ -447,4 +447,4 @@ function forIndex(record) {
   return forIndexMessage(record, recForkedFrom);
 }
 
-module.exports = { toMessage, countsAsMessage, forIndex, extractText, isInjectedText };
+module.exports = { toMessage, countsAsMessage, forIndex, extractText, isInjectedText, extractCommandName, extractCommandArgs };

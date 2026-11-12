@@ -5,9 +5,9 @@
 // - idempotent re-read: on truncation/full re-read, clear the session's FTS and counts first so nothing is double-counted
 const fs = require('node:fs');
 const path = require('node:path');
-const { FTS_TEXT_MAX, PROJECTS_DIR, TITLE_MAX } = require('../config');
+const { FTS_TEXT_MAX, OMP_DIR, PROJECTS_DIR, TITLE_MAX } = require('../config');
 const { open } = require('../storage/db');
-const { forIndex } = require('../parsing/parse');
+const { parserForSource } = require('../parsing/sources');
 const log = require('../log').scope('indexer');
 
 const CHUNK_BYTES = 4 * 1024 * 1024;
@@ -19,6 +19,7 @@ function mainTarget(projName, projDir, fileName) {
     file: path.join(projDir, fileName),
     sessionId: fileName.replace(/\.jsonl$/, ''),
     kind: 'main',
+    source: 'claude',
     project: projName,
     parentSession: null,
     metaFile: null,
@@ -30,10 +31,110 @@ function subagentTarget(projName, subDir, parentId, fileName) {
     file: path.join(subDir, fileName),
     sessionId: `${parentId}:${fileName.replace(/\.jsonl$/, '')}`,
     kind: 'subagent',
+    source: 'claude',
     project: projName,
     parentSession: parentId,
     metaFile: path.join(subDir, fileName.replace(/\.jsonl$/, '.meta.json')),
   };
+}
+
+// ---------- omp targets ----------
+// <OMP_DIR>/<project>/<ts>_<sessionId>.jsonl is a main session; its subagents live under the sibling directory named
+// after the file stem: <stem>/<Name>.jsonl for direct children, <stem>/<Parent>/<Parent>.<Child>.jsonl for nested ones
+// (the containing directory is always named after the spawner's stem). Other files there (*.log artifacts) are ignored.
+const OMP_SUBAGENT_MAX_DEPTH = 8;
+
+/** omp main file stem -> session id (the header id, which omp also writes after the last '_' of the file name) */
+function ompSessionId(stem) {
+  const i = stem.lastIndexOf('_');
+  return i >= 0 ? stem.slice(i + 1) : stem;
+}
+
+function ompMainTarget(projName, projDir, fileName) {
+  return {
+    file: path.join(projDir, fileName),
+    sessionId: ompSessionId(fileName.replace(/\.jsonl$/, '')),
+    kind: 'main',
+    source: 'omp',
+    project: projName,
+    parentSession: null,
+    metaFile: null,
+  };
+}
+
+/** mainDir = <project>/<main stem>; file = an absolute .jsonl somewhere below it */
+function ompSubagentTarget(projName, mainDir, file) {
+  const mainId = ompSessionId(path.basename(mainDir));
+  const stem = path.basename(file, '.jsonl');
+  const dir = path.dirname(file);
+  const spawnerStem = dir === mainDir ? null : path.basename(dir);
+  const depth = path.relative(mainDir, dir).split(path.sep).filter(Boolean).length + 1;
+  return {
+    file,
+    sessionId: `${mainId}:${stem}`,
+    kind: 'subagent',
+    source: 'omp',
+    project: projName,
+    parentSession: mainId,
+    metaFile: null,
+    // The task name the spawner used (nested files are prefixed with the spawner's stem)
+    agentName: spawnerStem && stem.startsWith(`${spawnerStem}.`) ? stem.slice(spawnerStem.length + 1) : stem,
+    spawnerSession: spawnerStem ? `${mainId}:${spawnerStem}` : mainId,
+    spawnDepth: depth,
+  };
+}
+
+function collectOmpSubagents(projName, mainDir, dir, depth, out) {
+  if (depth > OMP_SUBAGENT_MAX_DEPTH) return;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (e.isFile() && e.name.endsWith('.jsonl')) out.push(ompSubagentTarget(projName, mainDir, full));
+    else if (e.isDirectory()) collectOmpSubagents(projName, mainDir, full, depth + 1, out);
+  }
+}
+
+function collectOmpProjectTargets(projName, projDir, out) {
+  let entries;
+  try {
+    entries = fs.readdirSync(projDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    if (e.isFile() && e.name.endsWith('.jsonl')) out.push(ompMainTarget(projName, projDir, e.name));
+    else if (e.isDirectory()) collectOmpSubagents(projName, path.join(projDir, e.name), path.join(projDir, e.name), 1, out);
+  }
+}
+
+function listOmpTargets(out) {
+  if (!OMP_DIR) return;
+  let projects;
+  try {
+    projects = fs.readdirSync(OMP_DIR, { withFileTypes: true }).filter((d) => d.isDirectory());
+  } catch (err) {
+    if (err.code === 'ENOENT') return; // configured but not created yet: omp writes it on its first session
+    // The omp root is optional: an unreadable one must not blind Claude indexing, but it must not be silent either
+    log.error(`cannot read the omp sessions root ${OMP_DIR}: ${err.message} — omp sessions will not be indexed until this is fixed`);
+    return;
+  }
+  for (const proj of projects) collectOmpProjectTargets(proj.name, path.join(OMP_DIR, proj.name), out);
+}
+
+function deriveOmpTarget(filePath) {
+  const rel = path.relative(OMP_DIR, filePath);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !rel.endsWith('.jsonl')) return null;
+  const parts = rel.split(path.sep);
+  if (parts.length === 2) return ompMainTarget(parts[0], path.join(OMP_DIR, parts[0]), parts[1]);
+  if (parts.length >= 3 && parts.length <= OMP_SUBAGENT_MAX_DEPTH + 2) {
+    return ompSubagentTarget(parts[0], path.join(OMP_DIR, parts[0], parts[1]), filePath);
+  }
+  return null;
 }
 
 function collectSubagentTargets(projName, projDir, dirName, out) {
@@ -79,11 +180,16 @@ function listJsonlTargets() {
     throw err;
   }
   for (const proj of projects) collectProjectTargets(proj.name, path.join(PROJECTS_DIR, proj.name), targets);
+  listOmpTargets(targets);
   return targets;
 }
 
 /** Derive a target directly from an absolute path (for watch events, avoiding a full-directory scan) */
 function deriveTarget(filePath) {
+  if (OMP_DIR) {
+    const ompTarget = deriveOmpTarget(filePath);
+    if (ompTarget) return ompTarget;
+  }
   const rel = path.relative(PROJECTS_DIR, filePath);
   if (rel.startsWith('..') || !rel.endsWith('.jsonl')) return null;
   const parts = rel.split(path.sep);
@@ -157,6 +263,9 @@ function newAggregate() {
     ftsRows: [],
     agentSpawns: [], // Agent/Task tool_use ids emitted by this session (builds the nesting tree)
     models: new Set(), // every model used in this session (tracks switching between models)
+    costUsd: 0, // omp only: recorded spend (usage.cost.total of every model call); Claude transcripts carry no cost
+    agentType: null, // omp only: session_init.agent of a subagent file
+    agentModel: null, // omp only: session_init.resolvedModel of a subagent file
   };
 }
 
@@ -224,6 +333,7 @@ function applyMessageRecord(agg, sessionId, idx) {
   agg.tokensIn += idx.tokensIn;
   agg.cacheRead += idx.cacheRead;
   agg.cacheCreation += idx.cacheCreation;
+  agg.costUsd += idx.costUsd || 0;
   if (idx.isUserPrompt) {
     agg.userPrompts++;
     setTitle(agg, idx.text.replace(/\s+/g, ' '), 1);
@@ -239,7 +349,15 @@ function applyMessageRecord(agg, sessionId, idx) {
   }
 }
 
-function aggregateLine(agg, sessionId, line) {
+/** Uncounted state record (omp header / session_init / model_usage) feeding session columns only */
+function applyMetaRecord(agg, meta) {
+  if (!agg.cwd && meta.cwd) agg.cwd = meta.cwd;
+  if (!agg.agentType && meta.agentType) agg.agentType = meta.agentType;
+  if (!agg.agentModel && meta.agentModel) agg.agentModel = meta.agentModel;
+  agg.costUsd += meta.costUsd || 0;
+}
+
+function aggregateLine(agg, sessionId, line, source = 'claude') {
   let rec;
   try {
     rec = JSON.parse(line);
@@ -251,12 +369,13 @@ function aggregateLine(agg, sessionId, line) {
   // whole file's msg_count (ingestFile's catch would drop every count accumulated so far). No-Silent-Failure: log.
   let idx;
   try {
-    idx = forIndex(rec);
+    idx = parserForSource(source).forIndex(rec);
   } catch (err) {
     log.error(`skip malformed record in ${sessionId}: ${err.message}`);
     return;
   }
   if (!idx) return;
+  if (idx.meta) { applyMetaRecord(agg, idx.meta); return; }
   if (applyTitleRecord(agg, idx)) return;
   if (!agg.forkedFrom && idx.forkedFrom) agg.forkedFrom = idx.forkedFrom;
   if (applySystemRecord(agg, sessionId, idx)) return;
@@ -270,21 +389,25 @@ function persist(db, stmts, t, st, newOffset, agg, isIncremental) {
   const row = {
     id: t.sessionId,
     kind: t.kind,
+    source: t.source,
     project: t.project,
     cwd: agg.cwd,
     file: t.file,
     parent_session: t.parentSession,
-    agent_name: agentMeta.name || null,
-    agent_type: agentMeta.agentType || null,
+    // Claude subagents describe themselves in <agent>.meta.json; omp ones via their path (name/spawner/depth) + session_init
+    agent_name: agentMeta.name || t.agentName || null,
+    agent_type: agentMeta.agentType || agg.agentType || null,
     agent_desc: agentMeta.description || null,
     tool_use_id: agentMeta.toolUseId || null,
     task_kind: agentMeta.taskKind || null,
     team_name: agentMeta.teamName || null,
+    spawner_session: t.spawnerSession || null,
     model: agg.model,
     // subagent-specific meta (which model it ran / nesting depth / custom type)
-    agent_model: agentMeta.model || null,
-    spawn_depth: typeof agentMeta.spawnDepth === 'number' ? agentMeta.spawnDepth : null,
+    agent_model: agentMeta.model || agg.agentModel || null,
+    spawn_depth: typeof agentMeta.spawnDepth === 'number' ? agentMeta.spawnDepth : (t.spawnDepth ?? null),
     custom_agent_type: agentMeta.customAgentType || null,
+    cost_usd: t.source === 'omp' ? agg.costUsd : null,
     title: agg.title,
     title_rank: agg.titleRank,
     first_ts: agg.firstTs,
@@ -335,7 +458,7 @@ function ingestFile(db, t, stmts) {
   if (known && st.size === known.offset && st.mtimeMs <= known.mtime) return false;
 
   const agg = newAggregate();
-  const newOffset = readLines(t.file, offset, st.size, (line) => aggregateLine(agg, t.sessionId, line));
+  const newOffset = readLines(t.file, offset, st.size, (line) => aggregateLine(agg, t.sessionId, line, t.source));
   if (newOffset === offset && known) {
     stmts.touchFile.run(st.size, st.mtimeMs, t.file);
     return false;
@@ -363,10 +486,10 @@ function removeByPath(filePath) {
   return t.sessionId;
 }
 
-const SESSION_COLUMNS = `(id, kind, project, cwd, file, parent_session, agent_name, agent_type, agent_desc,
-   tool_use_id, task_kind, team_name, model, agent_model, spawn_depth, custom_agent_type, title, title_rank, first_ts, last_ts, msg_count, user_prompts, tool_calls, tokens_out, tokens_in, cache_read, cache_creation, git_branch, forked_from, compact_count, model_names, size)
-  VALUES (@id, @kind, @project, @cwd, @file, @parent_session, @agent_name, @agent_type, @agent_desc,
-   @tool_use_id, @task_kind, @team_name, @model, @agent_model, @spawn_depth, @custom_agent_type, @title, @title_rank, @first_ts, @last_ts, @msg_count, @user_prompts, @tool_calls, @tokens_out, @tokens_in, @cache_read, @cache_creation, @git_branch, @forked_from, @compact_count, @model_names, @size)`;
+const SESSION_COLUMNS = `(id, kind, source, project, cwd, file, parent_session, agent_name, agent_type, agent_desc,
+   tool_use_id, task_kind, team_name, spawner_session, model, agent_model, spawn_depth, custom_agent_type, cost_usd, title, title_rank, first_ts, last_ts, msg_count, user_prompts, tool_calls, tokens_out, tokens_in, cache_read, cache_creation, git_branch, forked_from, compact_count, model_names, size)
+  VALUES (@id, @kind, @source, @project, @cwd, @file, @parent_session, @agent_name, @agent_type, @agent_desc,
+   @tool_use_id, @task_kind, @team_name, @spawner_session, @model, @agent_model, @spawn_depth, @custom_agent_type, @cost_usd, @title, @title_rank, @first_ts, @last_ts, @msg_count, @user_prompts, @tool_calls, @tokens_out, @tokens_in, @cache_read, @cache_creation, @git_branch, @forked_from, @compact_count, @model_names, @size)`;
 
 const SESSION_META_UPDATES = `
   cwd = COALESCE(sessions.cwd, excluded.cwd),
@@ -384,6 +507,8 @@ const SESSION_META_UPDATES = `
   tool_use_id = COALESCE(sessions.tool_use_id, excluded.tool_use_id),
   task_kind = COALESCE(sessions.task_kind, excluded.task_kind),
   team_name = COALESCE(sessions.team_name, excluded.team_name),
+  spawner_session = COALESCE(sessions.spawner_session, excluded.spawner_session),
+  source = excluded.source,
   forked_from = COALESCE(sessions.forked_from, excluded.forked_from),
   first_ts = COALESCE(sessions.first_ts, excluded.first_ts),
   last_ts = COALESCE(excluded.last_ts, sessions.last_ts),
@@ -409,6 +534,8 @@ function makeStatements(db) {
         cache_read = sessions.cache_read + excluded.cache_read,
         cache_creation = sessions.cache_creation + excluded.cache_creation,
         compact_count = sessions.compact_count + excluded.compact_count,
+        cost_usd = CASE WHEN excluded.cost_usd IS NULL THEN sessions.cost_usd
+                        ELSE COALESCE(sessions.cost_usd, 0) + excluded.cost_usd END,
         model_names = (
           SELECT json_group_array(DISTINCT value) FROM (
             SELECT value FROM json_each(COALESCE(sessions.model_names, '[]'))
@@ -429,6 +556,7 @@ function makeStatements(db) {
         cache_read = excluded.cache_read,
         cache_creation = excluded.cache_creation,
         compact_count = excluded.compact_count,
+        cost_usd = excluded.cost_usd,
         model_names = excluded.model_names
     `),
     deleteFts: db.prepare('DELETE FROM messages_fts WHERE session_id = ?'),

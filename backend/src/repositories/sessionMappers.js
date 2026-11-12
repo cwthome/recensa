@@ -18,6 +18,7 @@ function toSessionDto(row) {
   return {
     id: row.id,
     kind: row.kind,
+    source: row.source ?? 'claude',
     project: row.project,
     cwd: row.cwd,
     parent_session: row.parent_session,
@@ -39,6 +40,7 @@ function toSessionDto(row) {
     tokens_in: row.tokens_in,
     cache_read: row.cache_read,
     cache_creation: row.cache_creation ?? 0,
+    cost_usd: row.cost_usd ?? null,
     git_branch: row.git_branch ?? null,
     agent_model: row.agent_model ?? null,
     spawn_depth: row.spawn_depth ?? null,

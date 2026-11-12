@@ -35,6 +35,10 @@ export interface SessionSummary {
   custom_title: string | null;
   note: string | null;
   subagent_count: number;
+  /** Transcript source */
+  source: 'claude' | 'omp';
+  /** Exact cost recorded by omp; always null for claude sessions */
+  cost_usd: number | null;
 }
 
 export interface SubagentSummary {
@@ -86,7 +90,7 @@ export interface AgentLink {
 export type Block =
   | { kind: 'text'; text: string }
   | { kind: 'thinking'; text: string }
-  | { kind: 'tool_use'; id: string; name: string; input: unknown; agentLink: AgentLink | null }
+  | { kind: 'tool_use'; id: string; name: string; input: unknown; agentLinks: AgentLink[] }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; text: string }
   | { kind: 'image' }
   | { kind: 'other'; type: string };

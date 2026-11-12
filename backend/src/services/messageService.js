@@ -1,7 +1,7 @@
 'use strict';
 // Message read layer: incremental byte-cursor streaming (resume from a checkpoint instead of re-scanning the whole file) + subagent deep-link resolution
 const fs = require('node:fs');
-const { toMessage, countsAsMessage } = require('../parsing/parse');
+const { parserForFile } = require('../parsing/sources');
 const { listSubagents } = require('../repositories/sessionRepo');
 const log = require('../log').scope('stream');
 
@@ -51,6 +51,7 @@ function checkpointBefore(cursor, targetIndex) {
 function streamMessagesFrom(file, startByte, startIndex, cursor, onMessage, skipBuild) {
   return new Promise((resolve, reject) => {
     if (startByte >= cursor.size) return resolve();
+    const { toMessage, countsAsMessage } = parserForFile(file); // Claude or omp record shapes, decided by where the file lives
     const stream = fs.createReadStream(file, { start: startByte, end: cursor.size - 1 });
     let carryParts = []; // buffers past the last newline, awaiting the chunk that completes the line (no newline inside any part)
     let carryLen = 0;    // total bytes held in carryParts (kept in sync so bufOffset math never needs to concat to measure)
@@ -201,8 +202,10 @@ async function readMessages(file, from, limit) {
 }
 
 /**
- * Resolve an Agent/Task tool_use agentLink -> subagent session id.
- * Matching priority: meta.json toolUseId (no guessing) -> the named teammate name.
+ * Resolve each tool_use agentLink -> subagent session id.
+ * Claude: meta.json toolUseId (no guessing) -> the named teammate name, across every subagent of the main session.
+ * omp: a task call's links are matched by task name among the subagents THIS session spawned (names are only unique
+ * per spawner: two nested agents may each spawn a "Tests").
  */
 /** subagents -> two lookup indexes: { tool_use_id -> id, agent_name -> id } */
 function indexSubagents(subs) {
@@ -218,17 +221,19 @@ function indexSubagents(subs) {
 function resolveAgentLinks(sessionRow, messages) {
   const mainId = sessionRow.kind === 'subagent' ? sessionRow.parent_session : sessionRow.id;
   if (!mainId) return;
-  const subs = listSubagents(mainId);
+  let subs = listSubagents(mainId);
+  if (sessionRow.source === 'omp') subs = subs.filter((s) => s.spawner_session === sessionRow.id);
   if (subs.length === 0) return;
   const { byToolUseId, byName } = indexSubagents(subs);
   for (const m of messages) {
     for (const b of m.blocks) {
-      if (b.kind !== 'tool_use' || !b.agentLink) continue;
-      const link = b.agentLink;
-      link.sessionId =
-        (link.toolUseId && byToolUseId.get(link.toolUseId)) ||
-        (link.name && byName.get(link.name)) ||
-        undefined;
+      if (b.kind !== 'tool_use') continue;
+      for (const link of b.agentLinks) {
+        link.sessionId =
+          (link.toolUseId && byToolUseId.get(link.toolUseId)) ||
+          (link.name && byName.get(link.name)) ||
+          undefined;
+      }
     }
   }
 }
@@ -253,13 +258,22 @@ async function readTail(file, limit) {
   return { messages: window, startIndex: from };
 }
 
-/** Collect the skills activated in the session (the input.skill of each Skill tool_use), aggregating counts and first-seen time */
+/** Skill name activated by a tool call: Claude's Skill tool (input.skill), or an omp read of skill://<name>[/...] */
+function skillNameOf(b) {
+  if (b.name === 'Skill') return b.input && typeof b.input.skill === 'string' ? b.input.skill : null;
+  if (b.name === 'read' && b.input && typeof b.input.path === 'string' && b.input.path.startsWith('skill://')) {
+    return b.input.path.slice('skill://'.length).split(/[/:]/)[0] || null;
+  }
+  return null;
+}
+
+/** Collect the skills activated in the session, aggregating counts and first-seen time */
 async function listSkills(file) {
   const agg = new Map(); // name → {count, firstTs}
   await streamMessages(file, (msg) => {
     for (const b of msg.blocks) {
-      if (b.kind !== 'tool_use' || b.name !== 'Skill') continue;
-      const name = b.input && typeof b.input.skill === 'string' ? b.input.skill : null;
+      if (b.kind !== 'tool_use') continue;
+      const name = skillNameOf(b);
       if (!name) continue;
       const cur = agg.get(name);
       if (cur) cur.count++;
@@ -316,29 +330,25 @@ const locateToolUse = (file, targetToolUseId) =>
   locateCached(file, `t:${targetToolUseId}`, () =>
     locateBy(file, (msg) => msg.blocks.some((b) => b.kind === 'tool_use' && b.id === targetToolUseId)));
 
-/** Name-based fallback locate: for subagents/teammates whose meta.json has no toolUseId (roughly 1 in 5 in practice),
- *  find the nth Agent/Task tool_use whose input.name matches -- positional pairing, so
+/** Name-based fallback locate: for subagents/teammates whose meta.json has no toolUseId (roughly 1 in 5 in practice) and
+ *  for every omp subagent, find the nth dispatch whose agentLinks carry the name -- positional pairing, so
  *  repeated dispatches of the same name do not all jump to the first (jumping to the wrong call site is more misleading than not jumping). */
 function locateAgentByName(file, agentName, nth = 1) {
   return locateCached(file, `a:${agentName}:${nth}`, () => {
     let seen = 0;
     return locateBy(file, (msg) => {
-      const hit = msg.blocks.some(
-        (b) =>
-          b.kind === 'tool_use' &&
-          (b.name === 'Agent' || b.name === 'Task') &&
-          b.input && b.input.name === agentName
-      );
+      const hit = msg.blocks.some((b) => b.kind === 'tool_use' && b.agentLinks.some((l) => l.name === agentName));
       return hit && ++seen === nth;
     });
   });
 }
 
-/** Collect all compaction boundary nodes (message position + timestamp) -- lets a multiply-compacted session offer jump points */
+/** Collect all compaction boundary nodes (message position + timestamp) -- lets a multiply-compacted session offer jump points.
+ *  Claude writes a separate compact_boundary record; an omp compaction entry is a single system-typed summary card. */
 async function listBoundaries(file) {
   const boundaries = [];
   await streamMessages(file, (msg, index) => {
-    if (msg.origin === 'boundary') boundaries.push({ index, ts: msg.ts });
+    if (msg.origin === 'boundary' || (msg.origin === 'compact' && msg.type === 'system')) boundaries.push({ index, ts: msg.ts });
     return true;
   });
   return boundaries;
@@ -372,7 +382,7 @@ const previewStr = (v) => (typeof v === 'string' ? v.slice(0, PREVIEW_MAX) : '')
 
 // Bash rm detection (b.input may be entirely absent -- malformed-record guard); matchAll catches multiple rm on one line (rm a && rm b)
 function collectBashRemovals(b, msg, deletedFiles) {
-  if (b.name !== 'Bash') return;
+  if (b.name !== 'Bash' && b.name !== 'bash') return; // Claude Bash / omp bash share { command }
   const cmd = b.input && typeof b.input.command === 'string' ? b.input.command : '';
   for (const l of cmd.split('\n')) {
     for (const m of l.matchAll(/(?:^|\s)rm\s+(?:-[a-zA-Z]+\s+)*['"]?([^'"\s;|&]+)['"]?/g)) {
@@ -403,15 +413,61 @@ function appendEditHistory(cur, b, ts) {
   }
 }
 
-// Accumulate Edit/MultiEdit/Write file edits (updates fileOps in place); non-mutating tools are skipped
-function recordFileEdit(b, msg, fileOps) {
-  const fp = b.input && typeof b.input.file_path === 'string' ? b.input.file_path : null;
-  if (!fp || !/^(Edit|MultiEdit|Write)$/.test(b.name)) return; // only record tools that actually modify files
-  const cur = fileOps.get(fp) || { edits: 0, tools: new Set(), isNew: false, history: [], content: null };
-  appendEditHistory(cur, b, msg.ts || '');
+// omp `edit` input is one patch string: each `[path#TAG]` header line opens the section of ops for that file
+const OMP_EDIT_HEADER_RE = /^\[(.+)#[0-9A-Fa-f]{4}\]\s*$/;
+
+/** omp edit patch -> [{ path, patch }] (one entry per file section) */
+function ompEditSections(input) {
+  const sections = [];
+  for (const line of input.split('\n')) {
+    const m = OMP_EDIT_HEADER_RE.exec(line);
+    if (m) sections.push({ path: m[1], lines: [] });
+    else if (sections.length > 0) sections[sections.length - 1].lines.push(line);
+  }
+  return sections.map((s) => ({ path: s.path, patch: s.lines.join('\n') }));
+}
+
+function fileEntry(fileOps, fp) {
+  return fileOps.get(fp) || { edits: 0, tools: new Set(), isNew: false, history: [], content: null };
+}
+
+function storeFileEntry(fileOps, fp, cur) {
   // Per-file history cap: keep oldest first, drop the oldest when over the cap (the "oldest to newest" presentation is unchanged, and the total edits count is still tallied)
   if (cur.history.length > HISTORY_MAX) cur.history.splice(0, cur.history.length - HISTORY_MAX);
   fileOps.set(fp, cur);
+}
+
+// omp edit/write (lowercase tools): write { path, content }; edit { input } patch covering one or more files
+function recordOmpFileEdit(b, msg, fileOps) {
+  const ts = msg.ts || '';
+  if (b.name === 'write' && typeof b.input?.path === 'string') {
+    const cur = fileEntry(fileOps, b.input.path);
+    const content = previewStr(b.input.content);
+    if (!cur.content && content) cur.content = content;
+    cur.history.push({ ts, type: 'write', content });
+    cur.edits += 1;
+    cur.tools.add('write');
+    cur.isNew = true;
+    storeFileEntry(fileOps, b.input.path, cur);
+  } else if (b.name === 'edit' && typeof b.input?.input === 'string') {
+    for (const s of ompEditSections(b.input.input)) {
+      const cur = fileEntry(fileOps, s.path);
+      cur.history.push({ ts, type: 'edit', old: '', next: previewStr(s.patch) });
+      cur.edits += 1;
+      cur.tools.add('edit');
+      storeFileEntry(fileOps, s.path, cur);
+    }
+  }
+}
+
+// Accumulate Edit/MultiEdit/Write file edits (updates fileOps in place); non-mutating tools are skipped
+function recordFileEdit(b, msg, fileOps) {
+  if (b.name === 'write' || b.name === 'edit') return recordOmpFileEdit(b, msg, fileOps);
+  const fp = b.input && typeof b.input.file_path === 'string' ? b.input.file_path : null;
+  if (!fp || !/^(Edit|MultiEdit|Write)$/.test(b.name)) return; // only record tools that actually modify files
+  const cur = fileEntry(fileOps, fp);
+  appendEditHistory(cur, b, msg.ts || '');
+  storeFileEntry(fileOps, fp, cur);
 }
 
 // Accumulate stats for a single message (updates acc in place; extracted from the getSessionStats callback to reduce cognitive complexity, with identical behavior and side-effect ordering)

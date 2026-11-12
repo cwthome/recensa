@@ -34,8 +34,9 @@ function hitTrail(h: SearchHit): string[] {
   return h.kind === 'subagent' && h.parent_session ? [h.parent_session, h.session_id] : [h.session_id];
 }
 
+/** Project dir name -> path. Claude: `-home-u-work`; omp wraps the same encoding in `--…--` (`--home-u-work--`). */
 function decodeProject(encoded: string): string {
-  return encoded.replace(/^([A-Z])--/, '$1:/').replaceAll('-', '/');
+  return encoded.replace(/^-(-.*)--$/, '$1').replace(/^([A-Z])--/, '$1:/').replaceAll('-', '/');
 }
 
 function formatWhen(ts: string | null): string {
@@ -207,6 +208,9 @@ export function SessionList({ filters, onFiltersChange, selectedId, refreshKey, 
       >
         <div className="flex items-baseline gap-1.5">
           {s.pinned === 1 && <Star className="size-3.5 shrink-0 fill-primary text-primary" />}
+          {s.source === 'omp' && (
+            <span className="shrink-0 rounded-sm bg-accent px-1 text-micro font-semibold text-muted-foreground" title="omp (oh-my-pi) session">omp</span>
+          )}
           <span className="truncate text-sm" title={s.custom_title ?? s.title ?? s.id}>{s.custom_title ?? s.title ?? s.id.slice(0, 8)}</span>
         </div>
         <div className="mt-0.5 flex items-center gap-2 overflow-hidden text-micro text-muted-foreground">
@@ -306,6 +310,16 @@ export function SessionList({ filters, onFiltersChange, selectedId, refreshKey, 
             </select>
             <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           </div>
+          <select
+            className="h-9 shrink-0 cursor-pointer rounded-lg border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary/70"
+            value={filters.source}
+            aria-label="Filter by transcript source"
+            onChange={(e) => onFiltersChange({ ...filters, source: e.target.value as SessionFilters['source'] })}
+          >
+            <option value="">All</option>
+            <option value="claude">Claude</option>
+            <option value="omp">omp</option>
+          </select>
           <button
             type="button"
             className={cn(

@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { open } = require('../storage/db');
-const { PROJECTS_DIR } = require('../config');
+const { OMP_DIR, PROJECTS_DIR } = require('../config');
 
 function db() {
   return open();
@@ -21,7 +21,7 @@ function getFlags(sessionId) {
 
 // Single source for the subagent column projection (shared by the listSubagents / buildSubagentTree SELECTs to prevent drift on the SQL side)
 const SUBAGENT_COL_LIST = [
-  'id', 'agent_name', 'agent_type', 'agent_desc', 'tool_use_id', 'task_kind', 'team_name',
+  'id', 'agent_name', 'agent_type', 'agent_desc', 'tool_use_id', 'task_kind', 'team_name', 'spawner_session',
   'agent_model', 'spawn_depth', 'custom_agent_type', 'title', 'msg_count', 'first_ts', 'last_ts', 'file',
 ];
 const SUBAGENT_COLS = SUBAGENT_COL_LIST.join(', ');
@@ -47,7 +47,7 @@ function buildSubagentTree(sessionId) {
   const rows = db()
     .prepare(
       `SELECT ${SUBAGENT_COLS_QUALIFIED},
-              sp.emitter_session AS spawner
+              COALESCE(sp.emitter_session, s.spawner_session) AS spawner
        FROM sessions s
        LEFT JOIN agent_spawns sp ON sp.tool_use_id = s.tool_use_id
        WHERE s.parent_session = ? ORDER BY s.first_ts`
@@ -94,12 +94,16 @@ function ftsQuery(q) {
   return `"${q.replaceAll('"', '""')}"`;
 }
 
-function listSessions({ project, q, sid, model, since, until, pinnedOnly, tag, limit, offset }) {
+function listSessions({ project, source, q, sid, model, since, until, pinnedOnly, tag, limit, offset }) {
   const params = [];
   let where = "s.kind = 'main'";
   if (project) {
     where += ' AND s.project = ?';
     params.push(project);
+  }
+  if (source) {
+    where += ' AND s.source = ?';
+    params.push(source);
   }
   if (sid) {
     where += ' AND s.id LIKE ?';
@@ -223,15 +227,20 @@ function getChain(sessionId) {
 
 /**
  * Containment guard for deleteSession's recursive+force rmSync of the subagents directory.
- * The subagents dir is `<dirname(mainFile)>/<id>`. A pathologically-named indexed row (an id that resolves to `..`, an
- * absolute path, or one embedding a separator) could otherwise make the join climb out and let rmSync recurse+force
- * OUTSIDE the projects root. Resolve the real target and assert it is (a) strictly inside PROJECTS_DIR -- the root
- * itself is NOT an allowed target -- and (b) named exactly `id`; throw otherwise. Returns the safe absolute path.
+ * Claude: the subagents dir is `<dirname(mainFile)>/<id>` under PROJECTS_DIR. omp: it is the main file's stem dir
+ * (`<mainFile minus .jsonl>`, holding subagent transcripts and tool-output artifacts) under OMP_DIR.
+ * A pathologically-named indexed row (an id that resolves to `..`, an absolute path, or one embedding a separator) could
+ * otherwise make the join climb out and let rmSync recurse+force OUTSIDE the source root. Resolve the real target and
+ * assert it is (a) strictly inside the root -- the root itself is NOT an allowed target -- and (b) named exactly as
+ * expected; throw otherwise. Returns the safe absolute path.
  */
-function resolveSubagentDir(mainFile, id) {
-  const root = path.resolve(PROJECTS_DIR);
-  const target = path.resolve(path.dirname(mainFile), id);
-  if (target === root || !target.startsWith(root + path.sep) || path.basename(target) !== id) {
+function resolveSubagentDir(mainFile, id, source = 'claude') {
+  const isOmp = source === 'omp';
+  if (isOmp && !OMP_DIR) throw new Error('omp support is disabled (no omp sessions root)');
+  const root = path.resolve(isOmp ? OMP_DIR : PROJECTS_DIR);
+  const target = isOmp ? path.resolve(mainFile.replace(/\.jsonl$/, '')) : path.resolve(path.dirname(mainFile), id);
+  const expectedName = isOmp ? path.basename(mainFile, '.jsonl') : id;
+  if (target === root || !target.startsWith(root + path.sep) || path.basename(target) !== expectedName) {
     throw new Error(`refusing recursive delete outside the projects root: ${target}`);
   }
   return target;
@@ -265,7 +274,7 @@ function deleteSession(id) {
   // projects root, refuse and delete nothing (fail-safe -- a corrupt/hostile index row must never wipe outside data).
   let subagentDir;
   try {
-    subagentDir = resolveSubagentDir(row.file, id);
+    subagentDir = resolveSubagentDir(row.file, id, row.source);
   } catch (err) {
     return { ok: false, code: 400, error: `Refusing to delete this session: ${err.message}` };
   }

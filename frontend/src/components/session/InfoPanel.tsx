@@ -69,20 +69,20 @@ const shPwsh = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 /** Shell-escape cwd/id before interpolation — when a malicious JSONL carries a cwd/id with metacharacters (quotes, ;, &&, $()),
  *  an unescaped copied command pasted into a terminal would break out into command injection (cwd is the session's recorded working directory and can be tainted). */
-function buildResumeCmd(os: OsKind, cwd: string, id: string): string {
+function buildResumeCmd(os: OsKind, cli: 'claude' | 'omp', cwd: string, id: string): string {
   return os === 'windows'
-    ? `cd ${shPwsh(cwd)}; claude --resume ${shPwsh(id)}`
-    : `cd ${shPosix(cwd)} && claude --resume ${shPosix(id)}`;
+    ? `cd ${shPwsh(cwd)}; ${cli} --resume ${shPwsh(id)}`
+    : `cd ${shPosix(cwd)} && ${cli} --resume ${shPosix(id)}`;
 }
 
-/** Continue this conversation: copy the cd + `claude --resume <id>` and paste it into a terminal to resume.
- *  claude --resume must run in the original cwd, so the cd is required; quoting the cwd guards against paths containing spaces.
+/** Continue this conversation: copy the cd + `<cli> --resume <id>` (claude or omp, per the session's source) and paste it into a terminal to resume.
+ *  `--resume` must run in the original cwd, so the cd is required; quoting the cwd guards against paths containing spaces.
  *  Emit a single command for the actual OS and label its shell (Windows → PowerShell / macOS → zsh / Linux → Bash). */
-function ResumeButton({ cwd, id }: Readonly<{ cwd: string; id: string }>) {
+function ResumeButton({ cli, cwd, id }: Readonly<{ cli: 'claude' | 'omp'; cwd: string; id: string }>) {
   const { isCopied, copy } = useCopyFeedback();
   const os = detectOs();
   const shellLabel = OS_SHELL[os];
-  const cmd = buildResumeCmd(os, cwd, id);
+  const cmd = buildResumeCmd(os, cli, cwd, id);
   return (
     <button
       type="button"
@@ -111,9 +111,11 @@ function OverviewKpi({ label, value, sub, divider }: Readonly<{ label: string; v
   );
 }
 
-/** Compaction history: reconstruct the full conversation (opens a new tab) + a jump list of compaction points */
+/** Compaction history: reconstruct the full conversation (opens a new tab; claude only) + a jump list of compaction points */
 function CompactionSection({ detail, onJumpToMessage }: Readonly<{ detail: SessionDetail; onJumpToMessage: (index: number) => void }>) {
   const { boundaries, status } = useBoundaries(detail.compact_count > 0 ? detail.id : null);
+  // omp sessions have no fork-chain reconstruction (reconstructed/segment endpoints return 400): jump list only
+  const canReconstruct = detail.source !== 'omp';
   const [popupBlocked, setPopupBlocked] = useState(false);
 
   function openTab(url: string) {
@@ -124,16 +126,18 @@ function CompactionSection({ detail, onJumpToMessage }: Readonly<{ detail: Sessi
   return (
     <section className="border-t border-border pt-3">
       <SectionHeader icon={HistoryIcon}>Compaction history</SectionHeader>
-      <Button
-        variant="outline"
-        size="sm"
-        className="w-full"
-        title="Flatten the full pre-compaction conversation and open it in a new tab"
-        onClick={() => openTab(`/#/reconstructed/${detail.id}`)}
-      >
-        <HistoryIcon />
-        Reconstruct full conversation
-      </Button>
+      {canReconstruct && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full"
+          title="Flatten the full pre-compaction conversation and open it in a new tab"
+          onClick={() => openTab(`/#/reconstructed/${detail.id}`)}
+        >
+          <HistoryIcon />
+          Reconstruct full conversation
+        </Button>
+      )}
       {popupBlocked && (
         <p className="mt-1 text-micro text-destructive">Browser blocked the new tab; allow pop-ups for this site and retry</p>
       )}
@@ -154,15 +158,17 @@ function CompactionSection({ detail, onJumpToMessage }: Readonly<{ detail: Sessi
                   {formatDateTime(b.ts)}
                 </span>
               </button>
-              <button
-                type="button"
-                className="shrink-0 cursor-pointer rounded-sm p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-primary [&_svg]:size-3"
-                title="View the original text compacted at this point (new tab)"
-                aria-label={`View the original text compacted at point ${i + 1}`}
-                onClick={() => openTab(`/#/segment/${detail.id}/${i + 1}`)}
-              >
-                <SquareArrowOutUpRight />
-              </button>
+              {canReconstruct && (
+                <button
+                  type="button"
+                  className="shrink-0 cursor-pointer rounded-sm p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-primary [&_svg]:size-3"
+                  title="View the original text compacted at this point (new tab)"
+                  aria-label={`View the original text compacted at point ${i + 1}`}
+                  onClick={() => openTab(`/#/segment/${detail.id}/${i + 1}`)}
+                >
+                  <SquareArrowOutUpRight />
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -489,7 +495,7 @@ export function InfoPanel({ detail, onOpenSubagent, onOpenSession, onFlagsChange
           <OverviewKpi label="Tool use" value={detail.tool_calls.toLocaleString()} divider />
           <OverviewKpi
             label="Est. cost"
-            value={formatCost(estimateCost(detail.model, detail.tokens_in, detail.tokens_out, detail.cache_creation))}
+            value={formatCost(detail.cost_usd ?? estimateCost(detail.model, detail.tokens_in, detail.tokens_out, detail.cache_creation))}
           />
           <OverviewKpi label="Duration" value={formatDuration(detail.first_ts, detail.last_ts) ?? '—'} divider />
         </div>
@@ -564,7 +570,7 @@ export function InfoPanel({ detail, onOpenSubagent, onOpenSession, onFlagsChange
         </dl>
         {/* Continue this conversation: copy the resume command and paste it back into a terminal (main session with a cwd only; a subagent's composite id can't be resumed) */}
         {detail.kind === 'main' && detail.cwd && (
-          <ResumeButton cwd={detail.cwd} id={detail.id} />
+          <ResumeButton cli={detail.source === 'omp' ? 'omp' : 'claude'} cwd={detail.cwd} id={detail.id} />
         )}
       </section>
 

@@ -33,6 +33,7 @@ export interface SessionListParams {
   until?: string;
   pinned?: boolean;
   tag?: string;
+  source?: 'claude' | 'omp';
   limit?: number;
   offset?: number;
 }
@@ -47,6 +48,7 @@ export function listSessions(params: SessionListParams, signal?: AbortSignal): P
   if (params.until) sp.set('until', params.until);
   if (params.pinned) sp.set('pinned', '1');
   if (params.tag) sp.set('tag', params.tag);
+  if (params.source) sp.set('source', params.source);
   sp.set('limit', String(params.limit ?? 60));
   sp.set('offset', String(params.offset ?? 0));
   return getJson<SessionSummary[]>(`/api/sessions?${sp.toString()}`, signal);

@@ -143,10 +143,10 @@ function backfillChain() {
   // gated on a stopped service because the delegate path (docker compose exec) requires the container up;
   // instead each row's writes are serialized in a transaction and rely on busy_timeout. Run during low activity.
   console.log('backfill-chain: running beside the live index worker — per-row writes are transactional + busy_timeout-guarded; prefer low-activity windows.');
-  const rows = db.prepare('SELECT id, file, kind FROM sessions').all();
+  const rows = db.prepare('SELECT id, file, kind, source, spawn_depth FROM sessions').all();
   const upd = db.prepare(`UPDATE sessions SET
     msg_count = ?, user_prompts = ?, tool_calls = ?,
-    tokens_out = ?, tokens_in = ?, cache_read = ?, cache_creation = ?,
+    tokens_out = ?, tokens_in = ?, cache_read = ?, cache_creation = ?, cost_usd = ?,
     git_branch = ?, agent_model = ?, spawn_depth = ?, custom_agent_type = ?,
     model = COALESCE(?, model), forked_from = ?, compact_count = ?, model_names = ?,
     first_ts = COALESCE(first_ts, ?), last_ts = COALESCE(?, last_ts)
@@ -159,8 +159,14 @@ function backfillChain() {
     try {
       const agg = newAggregate();
       const size = fs.statSync(r.file).size;
-      readLines(r.file, 0, size, (line) => aggregateLine(agg, r.id, line));
-      const meta = r.kind === 'subagent' ? readAgentMeta(r.file.replace(/\.jsonl$/, '.meta.json')) : {};
+      readLines(r.file, 0, size, (line) => aggregateLine(agg, r.id, line, r.source));
+      // Claude subagents: <agent>.meta.json; omp subagents: session_init (agg) + the path-derived depth already on the row
+      let meta = {};
+      if (r.kind === 'subagent') {
+        meta = r.source === 'omp'
+          ? { model: agg.agentModel, spawnDepth: r.spawn_depth }
+          : readAgentMeta(r.file.replace(/\.jsonl$/, '.meta.json'));
+      }
       // The count overwrite and the offset advance must land together: wrapping both in one
       // transaction stops a concurrent index-worker write from interleaving between them (which
       // would desync offset from counts and double-count the [offset, size) range on the next pass).
@@ -168,7 +174,7 @@ function backfillChain() {
       try {
         upd.run(
           agg.msgCount, agg.userPrompts, agg.toolCalls,
-          agg.tokensOut, agg.tokensIn, agg.cacheRead, agg.cacheCreation,
+          agg.tokensOut, agg.tokensIn, agg.cacheRead, agg.cacheCreation, r.source === 'omp' ? agg.costUsd : null,
           agg.gitBranch, meta.model || null,
           typeof meta.spawnDepth === 'number' ? meta.spawnDepth : null, meta.customAgentType || null,
           agg.model, agg.forkedFrom, agg.compactCount,

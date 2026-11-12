@@ -301,7 +301,7 @@ export function StatsDialog({ detail }: Readonly<{ detail: SessionDetail }>) {
   const deleted = stats?.deleted ?? [];
   const totalToolCalls = useMemo(() => stats?.tools.reduce((s, t) => s + t.count, 0) ?? 0, [stats?.tools]);
   const totalEdits = useMemo(() => modified.reduce((s, f) => s + f.edits, 0), [modified]);
-  const cost = useMemo(() => estimateCost(detail.model, detail.tokens_in, detail.tokens_out, detail.cache_creation), [detail.model, detail.tokens_in, detail.tokens_out, detail.cache_creation]);
+  const cost = useMemo(() => detail.cost_usd ?? estimateCost(detail.model, detail.tokens_in, detail.tokens_out, detail.cache_creation), [detail.cost_usd, detail.model, detail.tokens_in, detail.tokens_out, detail.cache_creation]);
   const duration = formatDuration(stats?.overview?.firstTs ?? detail.first_ts, stats?.overview?.lastTs ?? detail.last_ts);
 
   return (

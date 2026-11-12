@@ -5,7 +5,7 @@
 //   2. Discovery (DISCOVER_MS): readdir comparison for added/deleted files (no per-file stat) -> cheap and frequent.
 //   3. Full-scan safety net (FULL_SAFETY_MS, runs rarely + a time gate prevents continuous stacking): a full stat-scan to catch content growth in non-hot background sessions + reconciliation.
 const fs = require('node:fs');
-const { PROJECTS_DIR, WATCH_STABILITY_MS } = require('../config');
+const { OMP_DIR, PROJECTS_DIR, WATCH_STABILITY_MS } = require('../config');
 const indexService = require('../services/indexService');
 const log = require('../log').scope('watch');
 
@@ -20,9 +20,12 @@ const HOT_MS = Number(process.env.RECENSA_TICK_HOT_MS || 700);              // a
 const DISCOVER_MS = Number(process.env.RECENSA_DISCOVER_MS || 6000);        // cheap discovery of new/deleted files (readdir comparison)
 const FULL_SAFETY_MS = Number(process.env.RECENSA_FULL_SCAN_MS || 300_000); // full-scan safety net (5 min; catches growth in non-hot background sessions)
 
+// Every transcript root being indexed (the omp root is optional)
+const WATCH_ROOTS = [PROJECTS_DIR, OMP_DIR].filter(Boolean);
+
 function startTick() {
   log.info(`tick mode (Docker bind-mount) — hot=${HOT_MS}ms discover=${DISCOVER_MS}ms full-safety=${FULL_SAFETY_MS}ms`);
-  log.info(`watching ${PROJECTS_DIR}`);
+  log.info(`watching ${WATCH_ROOTS.join(', ')}`);
   // 1. Hot: single-file incremental scan of active files (getActiveFiles empty -> no-op, near-zero cost when idle)
   const hotTimer = setInterval(() => {
     const active = indexService.getActiveFiles();
@@ -42,18 +45,18 @@ function startTick() {
 
 function startEvents() {
   const chokidar = require('chokidar');
-  const watcher = chokidar.watch(PROJECTS_DIR, {
+  const watcher = chokidar.watch(WATCH_ROOTS, {
     ignoreInitial: true,
     ignored: (p, stats) => Boolean(stats?.isFile() && !p.endsWith('.jsonl')),
     awaitWriteFinish: { stabilityThreshold: WATCH_STABILITY_MS, pollInterval: 200 },
-    depth: 4,
+    depth: 10, // omp nests subagents under <project>/<session>/<spawner>/... (bounded by the indexer's own depth cap)
   });
   const onFileEvent = (filePath) => indexService.ingestPath(filePath);
   watcher.on('add', onFileEvent);
   watcher.on('change', onFileEvent);
   watcher.on('unlink', (filePath) => indexService.removePath(filePath));
   watcher.on('error', (err) => log.error(`watcher error: ${err.message}`));
-  log.info(`events mode (native fs-events) — watching ${PROJECTS_DIR}`);
+  log.info(`events mode (native fs-events) — watching ${WATCH_ROOTS.join(', ')}`);
   return { close: () => watcher.close(), mode: 'events' };
 }
 

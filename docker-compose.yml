@@ -28,6 +28,9 @@ services:
       # to override that detection (e.g. the mount's owner is not the intended uid).
       PUID: "${PUID:-}"
       PGID: "${PGID:-}"
+      # omp (oh-my-pi) sessions, mounted below. A not-yet-created dir just means "no omp sessions yet";
+      # set RECENSA_OMP_DIR="" to turn omp support off entirely.
+      RECENSA_OMP_DIR: "/data/omp/agent/sessions"
     volumes:
       # original session JSONL — writable so delete-session can physically remove files (parity with native host).
       # App discipline keeps it read-only in practice: only deleteSession writes/removes; indexer/parser/reconstruct never write here.
@@ -39,6 +42,14 @@ services:
         target: /data/claude
         bind:
           selinux: z
+      # omp (oh-my-pi) session JSONL — same write discipline as the Claude mount (only deleteSession removes files).
+      # create_host_path keeps `up` working on hosts without omp (an empty ~/.omp is created).
+      - type: bind
+        source: "${OMP_HOME:-${HOME}/.omp}"
+        target: /data/omp
+        bind:
+          selinux: z
+          create_host_path: true
       # DB persistence: viewer.db (rebuildable cache) + flags.db (precious user data — pins/tags/notes)
       - recensa-data:/app/backend/data
     restart: unless-stopped

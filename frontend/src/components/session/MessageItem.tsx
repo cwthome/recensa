@@ -56,12 +56,16 @@ const asStr = (o: Record<string, unknown>, k: string): string | null => {
   return typeof v === 'string' ? v : null;
 };
 const fileDetail = (o: Record<string, unknown>): string | null => {
-  const fp = asStr(o, 'file_path') ?? asStr(o, 'filePath');
+  const fp = asStr(o, 'file_path') ?? asStr(o, 'filePath') ?? asStr(o, 'path');
   return fp ? (fp.split('/').pop() ?? fp) : null;
 };
 const patternDetail = (o: Record<string, unknown>): string | null => {
   const p = asStr(o, 'pattern');
   return p ? `"${p.slice(0, 60)}"` : null;
+};
+const quoted = (k: string, n: number) => (o: Record<string, unknown>): string | null => {
+  const v = asStr(o, k);
+  return v ? `"${v.slice(0, n)}"` : null;
 };
 
 // Read the theme chart variables (SoT lives in each theme block in styles.css; same color language as the stats dialog, following the active theme)
@@ -114,6 +118,21 @@ const TOOL_META: Record<string, ToolMeta> = {
   TaskCreate: { icon: ListChecks, color: TOOL_COLOR.other },
   TaskUpdate: { icon: ListChecks, color: TOOL_COLOR.other },
   Skill: { icon: Puzzle, color: TOOL_COLOR.other },
+  // omp (oh-my-pi) tools: lowercase names, own arg keys; edit's input is a string patch, so no before/after view
+  read: { icon: FileText, color: TOOL_COLOR.read, detail: fileDetail },
+  write: { icon: FilePenLine, color: TOOL_COLOR.edit, detail: fileDetail },
+  edit: { icon: FilePenLine, color: TOOL_COLOR.edit },
+  grep: { icon: Search, color: TOOL_COLOR.read, detail: patternDetail },
+  glob: { icon: Search, color: TOOL_COLOR.read, detail: (o) => asStr(o, 'path') },
+  bash: { icon: Terminal, color: TOOL_COLOR.run, detail: quoted('command', 50) },
+  eval: { icon: Terminal, color: TOOL_COLOR.run, detail: (o) => asStr(o, 'language') },
+  task: {
+    icon: Bot,
+    color: TOOL_COLOR.agent,
+    detail: (o) => (Array.isArray(o.tasks) ? `— ${o.tasks.length} ${o.tasks.length === 1 ? 'agent' : 'agents'}` : null),
+  },
+  web_search: { icon: Globe, color: TOOL_COLOR.web, detail: quoted('query', 50) },
+  todo: { icon: ListChecks, color: TOOL_COLOR.other },
 };
 const DEFAULT_TOOL_META: ToolMeta = { icon: Wrench, color: TOOL_COLOR.other };
 export const toolMeta = (name: string): ToolMeta => TOOL_META[name] ?? DEFAULT_TOOL_META;
@@ -309,8 +328,14 @@ function AgentLinkButton({ link, onOpenSubagent }: Readonly<{ link: AgentLink; o
 function ToolUseBlock({ block, onOpenSubagent }: Readonly<{ block: Extract<Block, { kind: 'tool_use' }>; onOpenSubagent: (id: string) => void }>) {
   const meta = toolMeta(block.name);
   const Icon = meta.icon;
-  const desc = block.agentLink ? (block.agentLink.description ?? block.agentLink.name ?? '') : '';
-  const detail = desc ? `— ${desc}` : (meta.detail?.((block.input ?? {}) as Record<string, unknown>) ?? null);
+  const links = block.agentLinks;
+  const input = (block.input ?? {}) as Record<string, unknown>;
+  const intent = asStr(input, 'i');
+  let detail: string | null;
+  if (links.length === 1 && (links[0].description ?? links[0].name)) detail = `— ${links[0].description ?? links[0].name}`;
+  else if (links.length > 1) detail = `— ${links.length} agents`;
+  else if (intent) detail = `— ${intent.slice(0, 80)}`;
+  else detail = meta.detail?.(input) ?? null;
   const toolLabelEl = (
     <>
       <span style={{ color: meta.color }}>{block.name}</span>
@@ -333,7 +358,9 @@ function ToolUseBlock({ block, onOpenSubagent }: Readonly<{ block: Extract<Block
           editOrSource
         )}
       </FlatRow>
-      {block.agentLink && <AgentLinkButton link={block.agentLink} onOpenSubagent={onOpenSubagent} />}
+      {links.map((link, i) => (
+        <AgentLinkButton key={link.sessionId ?? `${link.toolUseId ?? ''}-${i}`} link={link} onOpenSubagent={onOpenSubagent} />
+      ))}
     </div>
   );
 }

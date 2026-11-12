@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { resolveProjectsDir } = require('@recensa/claude-session');
 
@@ -14,6 +15,27 @@ function resolveProjectsDirStrict() {
   return dir;
 }
 
+// omp (oh-my-pi) session root. Precedence: RECENSA_OMP_DIR (empty string = disabled) -> ~/.omp/agent/sessions when it exists.
+// An explicitly configured path that exists but is not a directory is a botched mount -> fail fast. One that does not
+// exist yet is kept (omp creates it on its first session; the indexer treats a missing root as "no omp sessions yet").
+// The implicit default is only used when present, so a machine without omp keeps working unchanged. null = omp support off.
+function resolveOmpDir() {
+  const configured = process.env.RECENSA_OMP_DIR;
+  if (configured === '') return null;
+  if (configured) {
+    if (fs.existsSync(configured) && !fs.statSync(configured).isDirectory()) {
+      throw new Error(`omp session root is not a directory: ${configured}\n  → fix the volume mount (-v .../.omp:/data/omp) or set RECENSA_OMP_DIR= (empty) to disable omp support`);
+    }
+    return configured;
+  }
+  const fallback = path.join(os.homedir(), '.omp', 'agent', 'sessions');
+  try {
+    return fs.statSync(fallback).isDirectory() ? fallback : null;
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
   PORT: Number(process.env.SESSION_VIEWER_PORT || 7788),
   // Binds loopback only by default (a local service); inside a container, set SESSION_VIEWER_HOST=0.0.0.0 so a published port can reach it.
@@ -24,6 +46,8 @@ module.exports = {
   // Root directory of the session JSONL files (single source of truth: resolveProjectsDir in claude-session/lib/resolver)
   // Precedence: RECENSA_PROJECTS_DIR -> CLAUDE_CONFIG_DIR/projects -> ~/.claude/projects; fail-fast at startup if missing or not a directory
   PROJECTS_DIR: resolveProjectsDirStrict(),
+  // omp session JSONL root, or null when omp support is off (see resolveOmpDir)
+  OMP_DIR: resolveOmpDir(),
   // viewer.db + flags.db live here. Overridable (RECENSA_DATA_DIR) for container volume placement and hermetic tests;
   // default unchanged (backend/data, the path the Docker volume mounts), so leaving the env unset is a no-op.
   DATA_DIR: process.env.RECENSA_DATA_DIR || path.join(__dirname, '..', 'data'),

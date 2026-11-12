@@ -11,6 +11,8 @@ export interface SessionFilters {
   project: string;
   query: string;
   pinnedOnly: boolean;
+  /** Transcript source ('' = both) */
+  source: '' | 'claude' | 'omp';
   /** Advanced search fields (set via the dialog; empty string = disabled) */
   sid: string;
   model: string;
@@ -23,6 +25,7 @@ export const EMPTY_FILTERS: SessionFilters = {
   project: '',
   query: '',
   pinnedOnly: false,
+  source: '',
   sid: '',
   model: '',
   since: '',
@@ -40,6 +43,7 @@ function toParams(filters: SessionFilters, limit: number, offset: number) {
     until: filters.until || undefined,
     tag: filters.tag || undefined,
     pinned: filters.pinnedOnly,
+    source: filters.source || undefined,
     limit,
     offset,
   };
