@@ -100,16 +100,24 @@ Parsing/verification/reconstruction of transcript structure is delegated to the
 `parsing/parse.js` is Recensa's own record → message shaping (origin classification, injected-text
 detection, landmark typing).
 
-### Two transcript sources
+### Three transcript sources
 
-Claude Code (`PROJECTS_DIR`) and omp / oh-my-pi (`OMP_DIR`, optional, `~/.omp/agent/sessions`).
+Claude Code (`PROJECTS_DIR`), omp / oh-my-pi (`OMP_DIR`, optional, `~/.omp/agent/sessions`) and
+opencode (`OPENCODE_DB`, optional, `~/.local/share/opencode/opencode.db`).
 `parsing/sources.js` picks the parser **by file location** (`parserForFile`): `parsing/parseOmp.js`
 maps omp records onto exactly the message / index shapes `parse.js` produces, so the indexer, read
 layer and frontend stay source-agnostic. Both parsers obey the same msg_count alignment contract
 (`test/parse.test.js`, `test/parseOmp.test.js`). omp subagent identity (id, task name, spawner,
 depth) comes from the on-disk layout (`indexer.js` omp targets → `sessions.spawner_session`), and
-`sessions.source` / `cost_usd` carry the source and omp's recorded spend. Reconstruction
-(`@recensa/claude-session`) is Claude-only; its routes refuse omp sessions.
+`sessions.source` / `cost_usd` carry the source and the recorded spend.
+
+opencode stores sessions in SQLite, not JSONL. `ingestion/opencodeMirror.js` (run by the index worker's
+polled `opencode` job) reads `opencode.db` read-only and writes each session as an **append-only**
+JSONL mirror in omp's record shapes under `DATA_DIR/opencode/<project>/<rootId>[/<childId>…].jsonl`,
+so parseOmp reads it. Only finished turns are written; a revert rewrites the file under a new inode
+(tmp + rename) and the indexer re-reads it from 0 (`syncOpencode`, `test/opencodeMirror.test.js`).
+The mirror is derived and disposable like `viewer.db`. Reconstruction (`@recensa/claude-session`)
+is Claude-only; its routes refuse omp and opencode sessions, and delete refuses opencode sessions.
 
 ### Frontend
 

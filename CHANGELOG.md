@@ -21,6 +21,14 @@ a public release cadence is set.
   tools and `skill://` reads. Fork-chain reconstruction stays Claude-only. Existing indexes migrate
   in place (new `source`, `spawner_session`, `cost_usd` columns); tool_use blocks now carry
   `agentLinks: AgentLink[]` instead of a single `agentLink`.
+- **opencode sessions.** opencode keeps its sessions in one SQLite DB (`~/.local/share/opencode/opencode.db`;
+  `RECENSA_OPENCODE_DB`, `OPENCODE_HOME` for the compose mount). Recensa opens it read-only, polls it
+  every second, and mirrors each session to an append-only JSONL file in its data dir, so opencode
+  sessions show up live in the same list with an `opencode` badge and source filter. Child sessions
+  form the subagent tree and `task` calls link to them, the cost KPI uses opencode's recorded cost,
+  and the resume button copies `opencode --session <id>`. A turn appears once it finishes; a revert
+  in opencode rewrites that session's mirror. Delete and fork-chain reconstruction are refused for
+  opencode sessions (delete them in opencode). Needs opencode ≥ 1.15 (the `session_v2` tables).
 
 ### Fixed
 

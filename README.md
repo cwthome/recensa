@@ -382,6 +382,7 @@ Set these two in `.env` before the first run (Compose path):
 | `CLAUDE_HOME` | *(required)* | Absolute host path to your `.claude` directory. Its `projects/` subdirectory holds the session JSONL. Bind-mounted into the container. On Windows use forward slashes (`C:/Users/you/.claude`). |
 | `RECENSA_HOST_PORT` | `7788` | Host port to publish. Override only if `7788` is already taken. The container always listens on `7788` internally. |
 | `OMP_HOME` | `~/.omp` | Absolute host path to your omp (oh-my-pi) `.omp` directory; its `agent/sessions/` holds omp session JSONL. Bind-mounted at `/data/omp` by the bundled compose file (created empty when missing). |
+| `OPENCODE_HOME` | `~/.local/share/opencode` | Absolute host path to the opencode data directory holding `opencode.db`. Bind-mounted at `/data/opencode` by the bundled compose file (created empty when missing). |
 
 Advanced overrides (for running from source or remote self-hosting):
 
@@ -391,6 +392,7 @@ Advanced overrides (for running from source or remote self-hosting):
 | `SESSION_VIEWER_HOST` | `127.0.0.1` | Bind address. The container sets `0.0.0.0` so the published loopback port can reach it. |
 | `RECENSA_PROJECTS_DIR` | `~/.claude/projects` | Root of the session JSONL tree (shared with the `recensa-session` CLI). The image bakes in `/data/claude/projects` (the documented mount target), so Docker deploys don't need to set it. |
 | `RECENSA_OMP_DIR` | `~/.omp/agent/sessions` when present | Root of the omp session JSONL tree. Empty string turns omp support off. A configured path that does not exist yet is treated as "no omp sessions yet". The bundled compose file sets `/data/omp/agent/sessions`. |
+| `RECENSA_OPENCODE_DB` | `$XDG_DATA_HOME/opencode/opencode.db` when present | opencode's session DB, opened read-only and mirrored to JSONL under the data dir. Empty string turns opencode support off. A configured path that does not exist yet is treated as "no opencode sessions yet". The bundled compose file sets `/data/opencode/opencode.db`. |
 | `PUID` / `PGID` | *(auto)* | Linux only: the uid/gid the container runs as. Auto-detected from the mounted directory's owner; set explicitly only to override that (e.g. `PUID=0` under an unusual rootless setup). |
 | `RECENSA_ALLOWED_HOSTS` | *(none)* | Extra comma-separated hostnames added to the Host/Origin allowlist. Needed behind a reverse proxy or a custom hosts-file name (see [Security](#security-and-your-data)). |
 | `RECENSA_WATCH_MODE` | *(auto)* | Watch strategy: `events` (native fs events) or `tick` (polling). Auto-selects `tick` inside Docker (where bind-mount fs events are unreliable) or when `RECENSA_PROJECTS_DIR` is set. |
