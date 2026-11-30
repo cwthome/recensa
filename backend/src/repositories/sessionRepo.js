@@ -254,6 +254,8 @@ function resolveSubagentDir(mainFile, id, source = 'claude') {
 function deleteSession(id) {
   const row = getSession(id);
   if (!row) return { ok: false, code: 404, error: 'session not found' };
+  // The file is only Recensa's mirror of opencode.db (recreated on the next poll); the real session lives in opencode
+  if (row.source === 'opencode') return { ok: false, code: 400, error: 'opencode sessions live in opencode\'s database; delete them from opencode' };
   if (row.kind !== 'main') {
     return { ok: false, code: 400, error: 'Subagent records belong to the main session and cannot be deleted individually' };
   }

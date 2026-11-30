@@ -36,8 +36,8 @@ export interface SessionSummary {
   note: string | null;
   subagent_count: number;
   /** Transcript source */
-  source: 'claude' | 'omp';
-  /** Exact cost recorded by omp; always null for claude sessions */
+  source: 'claude' | 'omp' | 'opencode';
+  /** Exact cost recorded by omp / opencode; always null for claude sessions */
   cost_usd: number | null;
 }
 

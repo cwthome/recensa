@@ -69,16 +69,19 @@ const shPwsh = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 /** Shell-escape cwd/id before interpolation — when a malicious JSONL carries a cwd/id with metacharacters (quotes, ;, &&, $()),
  *  an unescaped copied command pasted into a terminal would break out into command injection (cwd is the session's recorded working directory and can be tainted). */
-function buildResumeCmd(os: OsKind, cli: 'claude' | 'omp', cwd: string, id: string): string {
+type ResumeCli = 'claude' | 'omp' | 'opencode';
+/** opencode continues a session with `--session <id>`; claude and omp use `--resume <id>` */
+const RESUME_FLAG: Record<ResumeCli, string> = { claude: '--resume', omp: '--resume', opencode: '--session' };
+function buildResumeCmd(os: OsKind, cli: ResumeCli, cwd: string, id: string): string {
   return os === 'windows'
-    ? `cd ${shPwsh(cwd)}; ${cli} --resume ${shPwsh(id)}`
-    : `cd ${shPosix(cwd)} && ${cli} --resume ${shPosix(id)}`;
+    ? `cd ${shPwsh(cwd)}; ${cli} ${RESUME_FLAG[cli]} ${shPwsh(id)}`
+    : `cd ${shPosix(cwd)} && ${cli} ${RESUME_FLAG[cli]} ${shPosix(id)}`;
 }
 
-/** Continue this conversation: copy the cd + `<cli> --resume <id>` (claude or omp, per the session's source) and paste it into a terminal to resume.
+/** Continue this conversation: copy the cd + resume command (claude / omp / opencode, per the session's source) and paste it into a terminal to resume.
  *  `--resume` must run in the original cwd, so the cd is required; quoting the cwd guards against paths containing spaces.
  *  Emit a single command for the actual OS and label its shell (Windows → PowerShell / macOS → zsh / Linux → Bash). */
-function ResumeButton({ cli, cwd, id }: Readonly<{ cli: 'claude' | 'omp'; cwd: string; id: string }>) {
+function ResumeButton({ cli, cwd, id }: Readonly<{ cli: ResumeCli; cwd: string; id: string }>) {
   const { isCopied, copy } = useCopyFeedback();
   const os = detectOs();
   const shellLabel = OS_SHELL[os];
@@ -114,8 +117,8 @@ function OverviewKpi({ label, value, sub, divider }: Readonly<{ label: string; v
 /** Compaction history: reconstruct the full conversation (opens a new tab; claude only) + a jump list of compaction points */
 function CompactionSection({ detail, onJumpToMessage }: Readonly<{ detail: SessionDetail; onJumpToMessage: (index: number) => void }>) {
   const { boundaries, status } = useBoundaries(detail.compact_count > 0 ? detail.id : null);
-  // omp sessions have no fork-chain reconstruction (reconstructed/segment endpoints return 400): jump list only
-  const canReconstruct = detail.source !== 'omp';
+  // only Claude sessions have fork-chain reconstruction (reconstructed/segment endpoints return 400): jump list only
+  const canReconstruct = detail.source === 'claude';
   const [popupBlocked, setPopupBlocked] = useState(false);
 
   function openTab(url: string) {
@@ -570,7 +573,7 @@ export function InfoPanel({ detail, onOpenSubagent, onOpenSession, onFlagsChange
         </dl>
         {/* Continue this conversation: copy the resume command and paste it back into a terminal (main session with a cwd only; a subagent's composite id can't be resumed) */}
         {detail.kind === 'main' && detail.cwd && (
-          <ResumeButton cli={detail.source === 'omp' ? 'omp' : 'claude'} cwd={detail.cwd} id={detail.id} />
+          <ResumeButton cli={detail.source} cwd={detail.cwd} id={detail.id} />
         )}
       </section>
 

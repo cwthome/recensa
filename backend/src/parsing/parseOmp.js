@@ -40,9 +40,19 @@ function contentBlocks(content) {
   return blocks;
 }
 
-/** `task` tool call -> one subagent link per tasks[] item (resolved to a session id by the read layer) */
+/** `task` tool call -> one subagent link per tasks[] item (resolved to a session id by the read layer).
+ *  The opencode mirror writes the child's full session id onto the call (`sessionId`), so that link comes pre-resolved. */
 function taskLinks(call) {
   if (call.name !== 'task') return [];
+  if (typeof call.sessionId === 'string') {
+    return [{
+      toolUseId: call.id || null,
+      name: null,
+      description: str(call.arguments?.description) || null,
+      subagentType: str(call.arguments?.subagent_type) || null,
+      sessionId: call.sessionId,
+    }];
+  }
   const tasks = Array.isArray(call.arguments?.tasks) ? call.arguments.tasks : [];
   return tasks.map((t) => ({
     toolUseId: call.id || null,

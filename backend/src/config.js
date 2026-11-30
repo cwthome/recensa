@@ -36,6 +36,19 @@ function resolveOmpDir() {
   }
 }
 
+// opencode session store (a SQLite DB, not JSONL). Precedence: RECENSA_OPENCODE_DB (empty string = disabled) ->
+// $XDG_DATA_HOME/opencode/opencode.db (default ~/.local/share) when it exists. A configured path that does not exist
+// yet is kept (opencode creates it on first run); the mirror treats a missing DB as "no opencode sessions yet".
+function resolveOpencodeDb() {
+  const configured = process.env.RECENSA_OPENCODE_DB;
+  if (configured === '') return null;
+  if (configured) return configured;
+  const fallback = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode', 'opencode.db');
+  return fs.existsSync(fallback) ? fallback : null;
+}
+
+const DATA_DIR = process.env.RECENSA_DATA_DIR || path.join(__dirname, '..', 'data');
+
 module.exports = {
   PORT: Number(process.env.SESSION_VIEWER_PORT || 7788),
   // Binds loopback only by default (a local service); inside a container, set SESSION_VIEWER_HOST=0.0.0.0 so a published port can reach it.
@@ -48,9 +61,14 @@ module.exports = {
   PROJECTS_DIR: resolveProjectsDirStrict(),
   // omp session JSONL root, or null when omp support is off (see resolveOmpDir)
   OMP_DIR: resolveOmpDir(),
+  // opencode.db path, or null when opencode support is off (see resolveOpencodeDb)
+  OPENCODE_DB: resolveOpencodeDb(),
   // viewer.db + flags.db live here. Overridable (RECENSA_DATA_DIR) for container volume placement and hermetic tests;
   // default unchanged (backend/data, the path the Docker volume mounts), so leaving the env unset is a no-op.
-  DATA_DIR: process.env.RECENSA_DATA_DIR || path.join(__dirname, '..', 'data'),
+  DATA_DIR,
+  // Derived JSONL mirror of opencode.db (one file per session, append-only), indexed and read like any transcript.
+  // Disposable like viewer.db: deleting it just re-mirrors.
+  OPENCODE_MIRROR_DIR: path.join(DATA_DIR, 'opencode'),
   // public (the frontend build output) stays at the package root, shared by backend/ and frontend/; backend/src -> two levels up
   PUBLIC_DIR: path.join(__dirname, '..', '..', 'public'),
   PAGE_SIZE_MAX: 500,

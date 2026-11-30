@@ -11,8 +11,8 @@ export interface SessionFilters {
   project: string;
   query: string;
   pinnedOnly: boolean;
-  /** Transcript source ('' = both) */
-  source: '' | 'claude' | 'omp';
+  /** Transcript source ('' = all) */
+  source: '' | 'claude' | 'omp' | 'opencode';
   /** Advanced search fields (set via the dialog; empty string = disabled) */
   sid: string;
   model: string;

@@ -5,10 +5,11 @@
 // - idempotent re-read: on truncation/full re-read, clear the session's FTS and counts first so nothing is double-counted
 const fs = require('node:fs');
 const path = require('node:path');
-const { FTS_TEXT_MAX, OMP_DIR, PROJECTS_DIR, TITLE_MAX } = require('../config');
+const { FTS_TEXT_MAX, OMP_DIR, OPENCODE_MIRROR_DIR, PROJECTS_DIR, TITLE_MAX } = require('../config');
 const { open } = require('../storage/db');
 const { parserForSource } = require('../parsing/sources');
 const log = require('../log').scope('indexer');
+const opencodeMirror = require('./opencodeMirror');
 
 const CHUNK_BYTES = 4 * 1024 * 1024;
 
@@ -137,6 +138,36 @@ function deriveOmpTarget(filePath) {
   return null;
 }
 
+// ---------- opencode targets ----------
+// The mirror (opencodeMirror.js) writes <mirror>/<project>/<rootId>.jsonl for a top-level session and nests each child
+// session in the directory named after its parent: <rootId>/<childId>.jsonl, <rootId>/<childId>/<grandchildId>.jsonl.
+function opencodeTarget(file) {
+  const rel = path.relative(OPENCODE_MIRROR_DIR, file);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !rel.endsWith('.jsonl')) return null;
+  const parts = rel.split(path.sep);
+  if (parts.length < 2 || parts.length > opencodeMirror.MAX_DEPTH + 2) return null;
+  const ids = parts.slice(1);
+  ids[ids.length - 1] = ids[ids.length - 1].slice(0, -'.jsonl'.length);
+  const base = { file, source: 'opencode', project: parts[0], metaFile: null };
+  if (ids.length === 1) return { ...base, sessionId: ids[0], kind: 'main', parentSession: null };
+  const spawner = ids[ids.length - 2];
+  return {
+    ...base,
+    sessionId: `${ids[0]}:${ids[ids.length - 1]}`,
+    kind: 'subagent',
+    parentSession: ids[0],
+    spawnerSession: spawner === ids[0] ? ids[0] : `${ids[0]}:${spawner}`,
+    spawnDepth: ids.length - 1,
+  };
+}
+
+function listOpencodeTargets(out) {
+  for (const f of opencodeMirror.listMirrorFiles()) {
+    const t = opencodeTarget(f);
+    if (t) out.push(t);
+  }
+}
+
 function collectSubagentTargets(projName, projDir, dirName, out) {
   const subDir = path.join(projDir, dirName, 'subagents');
   let subs;
@@ -181,11 +212,14 @@ function listJsonlTargets() {
   }
   for (const proj of projects) collectProjectTargets(proj.name, path.join(PROJECTS_DIR, proj.name), targets);
   listOmpTargets(targets);
+  listOpencodeTargets(targets);
   return targets;
 }
 
 /** Derive a target directly from an absolute path (for watch events, avoiding a full-directory scan) */
 function deriveTarget(filePath) {
+  const ocTarget = opencodeTarget(filePath);
+  if (ocTarget) return ocTarget;
   if (OMP_DIR) {
     const ompTarget = deriveOmpTarget(filePath);
     if (ompTarget) return ompTarget;
@@ -407,7 +441,7 @@ function persist(db, stmts, t, st, newOffset, agg, isIncremental) {
     agent_model: agentMeta.model || agg.agentModel || null,
     spawn_depth: typeof agentMeta.spawnDepth === 'number' ? agentMeta.spawnDepth : (t.spawnDepth ?? null),
     custom_agent_type: agentMeta.customAgentType || null,
-    cost_usd: t.source === 'omp' ? agg.costUsd : null,
+    cost_usd: t.source === 'claude' ? null : agg.costUsd, // omp / opencode record real spend; Claude transcripts carry none
     title: agg.title,
     title_rank: agg.titleRank,
     first_ts: agg.firstTs,
@@ -704,6 +738,24 @@ function syncOne(filePath) {
   return ingestFile(db, t, stmts) ? t.sessionId : null;
 }
 
+/** Refresh the opencode mirror from opencode.db and index what changed (index-worker job, polled).
+ *  Returns { updated: [{ sessionId, file }], removed: [sessionId] }. */
+function syncOpencode() {
+  const { written, rewritten, removed } = opencodeMirror.mirrorOpencode();
+  const out = { updated: [], removed: [] };
+  for (const f of removed) {
+    const sid = removeByPath(f);
+    if (sid) out.removed.push(sid);
+  }
+  // A rewritten file changed bytes before the indexed offset: forget it, then index it again from 0
+  for (const f of rewritten) removeByPath(f);
+  for (const f of [...rewritten, ...written]) {
+    const sid = syncOne(f);
+    if (sid) out.updated.push({ sessionId: sid, file: f });
+  }
+  return out;
+}
+
 if (require.main === module) {
   const t0 = Date.now();
   const res = sync({ onProgress: (d, total) => console.log(`  ${d}/${total}`) });
@@ -714,6 +766,7 @@ module.exports = {
   sync,
   syncAsync,
   syncOne,
+  syncOpencode,
   discover,
   removeByPath,
   removeIndexByIds,

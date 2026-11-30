@@ -31,6 +31,9 @@ services:
       # omp (oh-my-pi) sessions, mounted below. A not-yet-created dir just means "no omp sessions yet";
       # set RECENSA_OMP_DIR="" to turn omp support off entirely.
       RECENSA_OMP_DIR: "/data/omp/agent/sessions"
+      # opencode sessions live in one SQLite DB, mounted below. Recensa opens it read-only and mirrors it to JSONL in its
+      # data volume. A missing DB just means "no opencode sessions yet"; set RECENSA_OPENCODE_DB="" to turn opencode off.
+      RECENSA_OPENCODE_DB: "/data/opencode/opencode.db"
     volumes:
       # original session JSONL — writable so delete-session can physically remove files (parity with native host).
       # App discipline keeps it read-only in practice: only deleteSession writes/removes; indexer/parser/reconstruct never write here.
@@ -47,6 +50,14 @@ services:
       - type: bind
         source: "${OMP_HOME:-${HOME}/.omp}"
         target: /data/omp
+        bind:
+          selinux: z
+          create_host_path: true
+      # opencode data dir (opencode.db). Writable only because SQLite readers of a WAL database need its -shm file;
+      # Recensa never writes the DB. create_host_path keeps `up` working on hosts without opencode.
+      - type: bind
+        source: "${OPENCODE_HOME:-${HOME}/.local/share/opencode}"
+        target: /data/opencode
         bind:
           selinux: z
           create_host_path: true

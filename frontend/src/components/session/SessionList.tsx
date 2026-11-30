@@ -208,8 +208,8 @@ export function SessionList({ filters, onFiltersChange, selectedId, refreshKey, 
       >
         <div className="flex items-baseline gap-1.5">
           {s.pinned === 1 && <Star className="size-3.5 shrink-0 fill-primary text-primary" />}
-          {s.source === 'omp' && (
-            <span className="shrink-0 rounded-sm bg-accent px-1 text-micro font-semibold text-muted-foreground" title="omp (oh-my-pi) session">omp</span>
+          {s.source !== 'claude' && (
+            <span className="shrink-0 rounded-sm bg-accent px-1 text-micro font-semibold text-muted-foreground" title={s.source === 'omp' ? 'omp (oh-my-pi) session' : 'opencode session'}>{s.source}</span>
           )}
           <span className="truncate text-sm" title={s.custom_title ?? s.title ?? s.id}>{s.custom_title ?? s.title ?? s.id.slice(0, 8)}</span>
         </div>
@@ -319,6 +319,7 @@ export function SessionList({ filters, onFiltersChange, selectedId, refreshKey, 
             <option value="">All</option>
             <option value="claude">Claude</option>
             <option value="omp">omp</option>
+            <option value="opencode">opencode</option>
           </select>
           <button
             type="button"

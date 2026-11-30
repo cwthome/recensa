@@ -5,7 +5,7 @@
 //   2. Discovery (DISCOVER_MS): readdir comparison for added/deleted files (no per-file stat) -> cheap and frequent.
 //   3. Full-scan safety net (FULL_SAFETY_MS, runs rarely + a time gate prevents continuous stacking): a full stat-scan to catch content growth in non-hot background sessions + reconciliation.
 const fs = require('node:fs');
-const { OMP_DIR, PROJECTS_DIR, WATCH_STABILITY_MS } = require('../config');
+const { OMP_DIR, OPENCODE_DB, PROJECTS_DIR, WATCH_STABILITY_MS } = require('../config');
 const indexService = require('../services/indexService');
 const log = require('../log').scope('watch');
 
@@ -19,6 +19,7 @@ function resolveMode() {
 const HOT_MS = Number(process.env.RECENSA_TICK_HOT_MS || 700);              // active files, near-instant (single-file incremental, cheap)
 const DISCOVER_MS = Number(process.env.RECENSA_DISCOVER_MS || 6000);        // cheap discovery of new/deleted files (readdir comparison)
 const FULL_SAFETY_MS = Number(process.env.RECENSA_FULL_SCAN_MS || 300_000); // full-scan safety net (5 min; catches growth in non-hot background sessions)
+const OPENCODE_POLL_MS = 1000; // opencode.db is one SQLite file (no per-session fs events): poll its stat, mirror on change
 
 // Every transcript root being indexed (the omp root is optional)
 const WATCH_ROOTS = [PROJECTS_DIR, OMP_DIR].filter(Boolean);
@@ -61,7 +62,12 @@ function startEvents() {
 }
 
 function startWatcher() {
-  return resolveMode() === 'tick' ? startTick() : startEvents();
+  const w = resolveMode() === 'tick' ? startTick() : startEvents();
+  if (!OPENCODE_DB) return w;
+  log.info(`opencode: mirroring ${OPENCODE_DB} (poll ${OPENCODE_POLL_MS}ms)`);
+  const timer = setInterval(() => indexService.requestOpencode(), OPENCODE_POLL_MS);
+  if (timer.unref) timer.unref();
+  return { mode: w.mode, close: () => { clearInterval(timer); return w.close(); } };
 }
 
 module.exports = { startWatcher };

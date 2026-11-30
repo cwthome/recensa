@@ -20,6 +20,7 @@ const PROGRESS_THROTTLE_MS = 300; // progress broadcast throttle (avoids one WS 
 let lastProgressBroadcast = 0;
 let syncInFlight = false;
 let discoverInFlight = false;
+let opencodeInFlight = false;
 let syncQueuedAgain = false;
 let queuedReconcile = false;
 let respawnTimer = null;
@@ -48,6 +49,7 @@ function onWorkerDown() {
   status.indexing = false;
   status.phase = 'idle';
   syncInFlight = false;
+  opencodeInFlight = false;
   if (respawnTimer) return;
   consecutiveCrashes += 1;
   const delay = respawnDelayMs;
@@ -131,9 +133,17 @@ function onDiscoverDone(msg) {
   if (nRm && cb.onSessionRemoved) for (const sid of msg.removed) cb.onSessionRemoved(sid);
 }
 
+function onOpencodeDone(msg) {
+  markWorkerHealthy();
+  opencodeInFlight = false;
+  if (cb.onSessionUpdated) for (const x of msg.updated || []) cb.onSessionUpdated(x.sessionId);
+  if (cb.onSessionRemoved) for (const sid of msg.removed || []) cb.onSessionRemoved(sid);
+}
+
 function onWorkerError(msg) {
   log.error(`worker job '${msg.jobType}' failed: ${msg.error}`);
   if (msg.jobType === 'sync') { status.indexing = false; status.phase = 'idle'; syncInFlight = false; }
+  if (msg.jobType === 'opencode') opencodeInFlight = false;
 }
 
 // event -> handler dispatch (an unknown event has no matching handler -> no-op, consistent with the original switch having no default)
@@ -144,6 +154,7 @@ const MESSAGE_HANDLERS = {
   'one-done': onOneDone,
   'removed': onRemoved,
   'discover-done': onDiscoverDone,
+  'opencode-done': onOpencodeDone,
   'error': onWorkerError,
 };
 
@@ -171,6 +182,12 @@ function requestDiscover() {
   discoverInFlight = true;
   try { worker.postMessage({ type: 'discover' }); } catch (e) { discoverInFlight = false; log.error(`requestDiscover failed: ${e.message}`); }
 }
+/** Mirror opencode.db changes into the index (cheap no-op when the DB is unchanged); coalesces like requestDiscover */
+function requestOpencode() {
+  if (!worker || opencodeInFlight) return;
+  opencodeInFlight = true;
+  try { worker.postMessage({ type: 'opencode' }); } catch (e) { opencodeInFlight = false; log.error(`requestOpencode failed: ${e.message}`); }
+}
 /** Mark a file as active (e.g. a viewed session) -> the watcher's hot tick incrementally scans just that file -> near-instant live-tail with no full scan */
 function touchHot(file) { if (file) markHot([file]); }
 
@@ -191,4 +208,4 @@ function getActiveFiles() {
 
 function getStatus() { return snapshot(); }
 
-module.exports = { start, requestSync, requestDiscover, ingestPath, removePath, deleteIndex, touchHot, setWatched, getActiveFiles, getStatus };
+module.exports = { start, requestSync, requestDiscover, requestOpencode, ingestPath, removePath, deleteIndex, touchHot, setWatched, getActiveFiles, getStatus };

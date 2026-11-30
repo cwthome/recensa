@@ -24,7 +24,7 @@ async function pump() {
 
 // live-tail (one) / delete (delete-index) are high priority: when the full scan (~12s) yields, these are pulled out of the queue and handled first,
 // so the hot tick does not have to wait behind the 12s full scan (cooperative cut-in within a single worker, not a parallel writer -> the single-writer / WAL safety is preserved).
-const URGENT = new Set(['one', 'delete-index']);
+const URGENT = new Set(['one', 'delete-index', 'opencode']);
 async function drainUrgent() {
   const urgent = [];
   for (let i = 0; i < queue.length;) {
@@ -60,6 +60,10 @@ async function handle(job) {
     } else if (job.type === 'remove') {
       const sessionId = indexer.removeByPath(job.filePath);
       parentPort.postMessage({ event: 'removed', sessionId: sessionId || null });
+    } else if (job.type === 'opencode') {
+      // opencode.db -> JSONL mirror -> index (live tail for opencode sessions)
+      const { updated, removed } = indexer.syncOpencode();
+      parentPort.postMessage({ event: 'opencode-done', updated, removed });
     }
   } catch (e) {
     parentPort.postMessage({ event: 'error', jobType: job.type, error: e?.message ? e.message : String(e) });

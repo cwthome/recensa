@@ -133,6 +133,11 @@ const TOOL_META: Record<string, ToolMeta> = {
   },
   web_search: { icon: Globe, color: TOOL_COLOR.web, detail: quoted('query', 50) },
   todo: { icon: ListChecks, color: TOOL_COLOR.other },
+  // opencode tools (read/write/edit/grep/glob/task share the omp names above)
+  shell: { icon: Terminal, color: TOOL_COLOR.run, detail: quoted('command', 50) },
+  webfetch: { icon: Globe, color: TOOL_COLOR.web, detail: (o) => asStr(o, 'url')?.slice(0, 60) ?? null },
+  todowrite: { icon: ListChecks, color: TOOL_COLOR.other },
+  skill: { icon: Puzzle, color: TOOL_COLOR.other, detail: (o) => asStr(o, 'name') ?? asStr(o, 'id') },
 };
 const DEFAULT_TOOL_META: ToolMeta = { icon: Wrench, color: TOOL_COLOR.other };
 export const toolMeta = (name: string): ToolMeta => TOOL_META[name] ?? DEFAULT_TOOL_META;

@@ -35,7 +35,7 @@ router.get('/api/sessions', (req, res) => {
     const s = (k) => (req.query[k] ? String(req.query[k]) : null);
     const rows = repo.listSessions({
       project: s('project'),
-      source: ['claude', 'omp'].includes(s('source')) ? s('source') : null,
+      source: ['claude', 'omp', 'opencode'].includes(s('source')) ? s('source') : null,
       q: s('q'),
       sid: s('sid'),
       model: s('model'),
@@ -145,7 +145,7 @@ router.get('/api/session/:id/locate', async (req, res) => {
 router.get('/api/session/:id/boundaries', async (req, res) => {
   const row = repo.getSession(req.params.id);
   if (!row) return res.status(404).json({ error: 'session not found' });
-  if (req.query.reconstructed === '1' && row.source === 'omp') return res.status(400).json({ error: RECONSTRUCT_CLAUDE_ONLY });
+  if (req.query.reconstructed === '1' && row.source !== 'claude') return res.status(400).json({ error: RECONSTRUCT_CLAUDE_ONLY });
   try {
     const file = req.query.reconstructed === '1' ? await ensureReconstructed(row) : row.file;
     res.json(await listBoundariesCached(file));
@@ -158,7 +158,7 @@ router.get('/api/session/:id/boundaries', async (req, res) => {
 router.get('/api/session/:id/reconstructed/messages', async (req, res) => {
   const row = repo.getSession(req.params.id);
   if (!row) return res.status(404).json({ error: 'session not found' });
-  if (row.source === 'omp') return res.status(400).json({ error: RECONSTRUCT_CLAUDE_ONLY });
+  if (row.source !== 'claude') return res.status(400).json({ error: RECONSTRUCT_CLAUDE_ONLY });
   const { from, limit } = parsePageParams(req);
   try {
     const file = await ensureReconstructed(row, { force: req.query.refresh === '1' });

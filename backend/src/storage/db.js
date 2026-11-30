@@ -146,7 +146,7 @@ function connect({ migrate }) {
     "ALTER TABLE sessions ADD COLUMN spawn_depth INTEGER",                       // subagent meta.spawnDepth
     "ALTER TABLE sessions ADD COLUMN custom_agent_type TEXT",                    // subagent meta.customAgentType
     "ALTER TABLE sessions ADD COLUMN model_names TEXT",                          // JSON array of all models used
-    "ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'claude'",     // transcript source: claude | omp
+    "ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'claude'",     // transcript source: claude | omp | opencode
     "ALTER TABLE sessions ADD COLUMN spawner_session TEXT",                      // omp subagent: the session whose task call spawned it (path-derived)
     "ALTER TABLE sessions ADD COLUMN cost_usd REAL",                             // omp only: recorded spend; NULL for Claude (no cost in the transcript)
   ]) {

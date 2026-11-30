@@ -33,7 +33,7 @@ export interface SessionListParams {
   until?: string;
   pinned?: boolean;
   tag?: string;
-  source?: 'claude' | 'omp';
+  source?: 'claude' | 'omp' | 'opencode';
   limit?: number;
   offset?: number;
 }

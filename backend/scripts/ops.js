@@ -160,10 +160,10 @@ function backfillChain() {
       const agg = newAggregate();
       const size = fs.statSync(r.file).size;
       readLines(r.file, 0, size, (line) => aggregateLine(agg, r.id, line, r.source));
-      // Claude subagents: <agent>.meta.json; omp subagents: session_init (agg) + the path-derived depth already on the row
+      // Claude subagents: <agent>.meta.json; omp / opencode subagents: session_init (agg) + the path-derived depth already on the row
       let meta = {};
       if (r.kind === 'subagent') {
-        meta = r.source === 'omp'
+        meta = r.source !== 'claude'
           ? { model: agg.agentModel, spawnDepth: r.spawn_depth }
           : readAgentMeta(r.file.replace(/\.jsonl$/, '.meta.json'));
       }
@@ -174,7 +174,7 @@ function backfillChain() {
       try {
         upd.run(
           agg.msgCount, agg.userPrompts, agg.toolCalls,
-          agg.tokensOut, agg.tokensIn, agg.cacheRead, agg.cacheCreation, r.source === 'omp' ? agg.costUsd : null,
+          agg.tokensOut, agg.tokensIn, agg.cacheRead, agg.cacheCreation, r.source !== 'claude' ? agg.costUsd : null,
           agg.gitBranch, meta.model || null,
           typeof meta.spawnDepth === 'number' ? meta.spawnDepth : null, meta.customAgentType || null,
           agg.model, agg.forkedFrom, agg.compactCount,

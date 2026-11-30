@@ -9,16 +9,17 @@ const log = require('../log').scope('stream');
 // Hot path: live tail reads with a large `from` on every session_updated, and tail opens first -- originally both
 // parsed the whole file from line 0 (1-3s of CPU per tick on a 300MB file). Each file records "byte offset where
 // message N starts" checkpoints, so reads resume from the nearest checkpoint -> O(whole file) becomes O(appended).
-// jsonl is append-only: if the file shrinks (truncated/rewritten) the cache is invalidated and rebuilt.
+// jsonl is append-only: if the file shrinks (truncated/rewritten) or is replaced (new inode: the opencode mirror's rewrite
+// after a revert) the cache is invalidated and rebuilt.
 const CHECKPOINT_EVERY = 500;
 const CURSOR_CACHE_MAX = 50;
 const cursorCache = new Map(); // file → { size, checkpoints: [{index, byte}], lastIndex, lastByte }
 
-function getCursor(file, size) {
+function getCursor(file, st) {
   let c = cursorCache.get(file);
-  if (c && size < c.size) c = null; // the prefix can no longer be trusted -> invalidate
-  if (!c) c = { size, checkpoints: [], lastIndex: 0, lastByte: 0 };
-  c.size = size;
+  if (c && (st.size < c.size || st.ino !== c.ino)) c = null; // the prefix can no longer be trusted -> invalidate
+  if (!c) c = { size: st.size, ino: st.ino, checkpoints: [], lastIndex: 0, lastByte: 0 };
+  c.size = st.size;
   cursorCache.delete(file);
   cursorCache.set(file, c); // re-insert so the most-recently-used stays last (LRU)
   if (cursorCache.size > CURSOR_CACHE_MAX) {
@@ -179,13 +180,13 @@ function streamMessages(file, onMessage) {
   } catch (err) {
     return Promise.reject(err);
   }
-  return streamMessagesFrom(file, 0, 0, getCursor(file, st.size), onMessage);
+  return streamMessagesFrom(file, 0, 0, getCursor(file, st), onMessage);
 }
 
 /** Stream the jsonl messages in [from, from+limit); resumes from the nearest checkpoint and reads one extra to determine hasMore */
 async function readMessages(file, from, limit) {
   const st = fs.statSync(file);
-  const cursor = getCursor(file, st.size);
+  const cursor = getCursor(file, st);
   const cp = checkpointBefore(cursor, from);
   const messages = [];
   let hasMore = false;
@@ -230,6 +231,7 @@ function resolveAgentLinks(sessionRow, messages) {
       if (b.kind !== 'tool_use') continue;
       for (const link of b.agentLinks) {
         link.sessionId =
+          link.sessionId || // opencode: the parser already knows the child's id
           (link.toolUseId && byToolUseId.get(link.toolUseId)) ||
           (link.name && byName.get(link.name)) ||
           undefined;
@@ -242,7 +244,7 @@ function resolveAgentLinks(sessionRow, messages) {
  *  scan that builds checkpoints, later passes only scan appended bytes), then collect the last `limit` messages from the nearest checkpoint. */
 async function readTail(file, limit) {
   const st = fs.statSync(file);
-  const cursor = getCursor(file, st.size);
+  const cursor = getCursor(file, st);
   // Pass 1: advance the high-water mark to EOF -> cursor.lastIndex is the exact total. Only the count matters here
   // (the callback ignores the message), so skip building every message and just count with countsAsMessage.
   await streamMessagesFrom(file, cursor.lastByte, cursor.lastIndex, cursor, () => true, () => true);
@@ -382,7 +384,7 @@ const previewStr = (v) => (typeof v === 'string' ? v.slice(0, PREVIEW_MAX) : '')
 
 // Bash rm detection (b.input may be entirely absent -- malformed-record guard); matchAll catches multiple rm on one line (rm a && rm b)
 function collectBashRemovals(b, msg, deletedFiles) {
-  if (b.name !== 'Bash' && b.name !== 'bash') return; // Claude Bash / omp bash share { command }
+  if (b.name !== 'Bash' && b.name !== 'bash' && b.name !== 'shell') return; // Claude Bash / omp bash / opencode shell share { command }
   const cmd = b.input && typeof b.input.command === 'string' ? b.input.command : '';
   for (const l of cmd.split('\n')) {
     for (const m of l.matchAll(/(?:^|\s)rm\s+(?:-[a-zA-Z]+\s+)*['"]?([^'"\s;|&]+)['"]?/g)) {
@@ -437,18 +439,26 @@ function storeFileEntry(fileOps, fp, cur) {
   fileOps.set(fp, cur);
 }
 
-// omp edit/write (lowercase tools): write { path, content }; edit { input } patch covering one or more files
+// omp/opencode edit/write (lowercase tools): write { path | filePath, content }; omp edit { input } patch covering one or
+// more files; opencode edit { path | filePath, oldString, newString }
 function recordOmpFileEdit(b, msg, fileOps) {
   const ts = msg.ts || '';
-  if (b.name === 'write' && typeof b.input?.path === 'string') {
-    const cur = fileEntry(fileOps, b.input.path);
+  const fp = b.input?.path ?? b.input?.filePath;
+  if (b.name === 'write' && typeof fp === 'string') {
+    const cur = fileEntry(fileOps, fp);
     const content = previewStr(b.input.content);
     if (!cur.content && content) cur.content = content;
     cur.history.push({ ts, type: 'write', content });
     cur.edits += 1;
     cur.tools.add('write');
     cur.isNew = true;
-    storeFileEntry(fileOps, b.input.path, cur);
+    storeFileEntry(fileOps, fp, cur);
+  } else if (b.name === 'edit' && typeof fp === 'string' && typeof b.input.oldString === 'string') {
+    const cur = fileEntry(fileOps, fp);
+    cur.history.push({ ts, type: 'edit', old: previewStr(b.input.oldString), next: previewStr(b.input.newString) });
+    cur.edits += 1;
+    cur.tools.add('edit');
+    storeFileEntry(fileOps, fp, cur);
   } else if (b.name === 'edit' && typeof b.input?.input === 'string') {
     for (const s of ompEditSections(b.input.input)) {
       const cur = fileEntry(fileOps, s.path);
